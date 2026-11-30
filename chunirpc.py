@@ -191,13 +191,21 @@ def load_zetaraku_database():
         zeta_db = {}
         
         for song in data.get("songs", []):
-            # songId in this JSON is actually the string Title, not a number!
-            song_title = song.get("songId")
             image_name = song.get("imageName")
-            
-            if song_title and image_name:
-                # Map the title directly to the URL
-                zeta_db[song_title] = f"https://dp4p6x0xfi5o9.cloudfront.net/chunithm/img/cover/{image_name}"
+            if not image_name:
+                continue
+
+            url = f"https://dp4p6x0xfi5o9.cloudfront.net/chunithm/img/cover/{image_name}"
+            # `songId` is the display key - "(WE) Title" for WORLD'S END - while
+            # the game's Music.xml only has the plain title, so index every
+            # variant we can derive.
+            keys = {song.get("songId"), song.get("title")}
+            for key in list(keys):
+                if key and key.startswith("(WE) "):
+                    keys.add(key[5:])
+            for key in keys:
+                if key:
+                    zeta_db[key] = url
                 
         print(f"[+] Loaded {len(zeta_db)} jacket URLs from automated database.")
         return zeta_db
@@ -787,14 +795,13 @@ def main():
             default_level = "\uff1f" if diff_id == 5 else "?"  # WORLD'S END shows ï¼Ÿ
             level_str = song_info.get("levels", {}).get(diff_id, default_level) if song_info else default_level
 
-            # Hosted jackets are keyed by song id (complete per install); the
-            # Zetaraku DB by title is the fallback for anything not generated.
+            # 1) Zetaraku database (by title, world's-end keys included),
+            # 2) the hosted asset DB (by song id), 3) the "chunithm" asset.
             jacket_template = str(config.get("jacket_images_url") or "")
-            jacket_url = None
-            if jacket_template and song_id > 0 and (jacket_icon_ids is None or song_id in jacket_icon_ids):
+            jacket_url = zeta_db.get(song_title) if song_title else None
+            if not jacket_url and jacket_template and song_id > 0 and (
+                    jacket_icon_ids is None or song_id in jacket_icon_ids):
                 jacket_url = jacket_template.replace("{id}", str(song_id))
-            elif song_title:
-                jacket_url = zeta_db.get(song_title)
             final_jacket_url = jacket_url if jacket_url else fallback_image
 
             # --- DEBUG WINDOW STATE EXPORT ---
