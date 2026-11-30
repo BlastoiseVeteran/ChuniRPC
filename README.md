@@ -305,12 +305,11 @@ The large image tooltip is set by the client using the `version=` value:
 | anything else | no game name (the tooltip is empty, or `Name [rating]` with `debug_charname=true`) |
 
 With `debug_charname=true` the tooltip becomes `Name [rating] | CHUNITHM Mate`
-(or just `Name [rating]` for an unsupported version). To make the header follow
-the game version instead, register one application per version and point
-`client_id` at the right one:
+(or just `Name [rating]` for an unsupported version). `client_id` selects the
+Discord application (default: the ChuniRPC app):
 
 ```ini
-client_id=1537573654798274570   ; e.g. the "CHUNITHM Mate" application
+;client_id=1234567890
 ```
 
 ## Development
