@@ -243,9 +243,12 @@ Song jackets are resolved in this order:
    version, matched by song id),
 3. the `chunithm` Discord application asset.
 
-Character portraits fall back to the `penguin` application asset. Discord
-resolves external image URLs server-side, so the images must be publicly
-hosted (localhost will not work).
+Character portraits fall back to the `penguin` application asset. In menus (and
+whenever a chart has no jacket) the large image is `game/<version>.png` from the
+same repository (`game/2.50.png`, `game/2.47.png`, ...), with the `chunithm`
+application asset as the fallback when that file is missing or the host is down.
+Discord resolves external image URLs server-side, so the images must be
+publicly hosted (localhost will not work).
 
 Fallbacks:
 
@@ -287,9 +290,13 @@ only used when it names no known version.
 
 ## Discord application name
 
-The `Playing <name>` header is the Discord **application** name. RPC cannot
-change it at runtime. The large image tooltip is set by the client instead,
-using the `version=` value:
+The `Playing <name>` header is normally the Discord **application** name, and
+Discord caches it: renaming the app in the Developer Portal can keep showing the
+old name for a long time. The client sends the activity name `ChuniRPC`
+explicitly, so the header follows `APP_NAME` in `chunirpc.py` instead of the
+cached registry entry.
+
+The large image tooltip is set by the client using the `version=` value:
 
 | `version` | Large image tooltip |
 |-----------|---------------------|
@@ -298,9 +305,9 @@ using the `version=` value:
 | anything else | no game name (the tooltip is empty, or `Name [rating]` with `debug_charname=true`) |
 
 With `debug_charname=true` the tooltip becomes `Name [rating] | CHUNITHM Mate`
-(or just `Name [rating]` for an unsupported version). To also change the
-`Playing <name>` header, register one application per version in the Developer
-Portal (free and instant) and point `client_id` at the right one:
+(or just `Name [rating]` for an unsupported version). To make the header follow
+the game version instead, register one application per version and point
+`client_id` at the right one:
 
 ```ini
 client_id=1537573654798274570   ; e.g. the "CHUNITHM Mate" application
@@ -428,7 +435,7 @@ Parsed only by the Python client:
 | `auto_inject` | Inject `chunirpc_hook.dll` when the game is up (default `true`) |
 | `chara_images_url` | Overrides the portrait URL template with `{id}` (default: the hosted asset DB) |
 | `jacket_images_url` | Overrides the jacket URL template with `{id}` (default: the hosted asset DB) |
-| `fallback_image_url` | Large image used in menus / when a jacket is missing. Empty uses the `chunithm` Discord asset |
+| `fallback_image_url` | Overrides the menu / no-jacket large image. Empty uses `game/<version>.png` from the asset DB, then the `chunithm` Discord asset |
 | `debug_menu_song` | Show the hovered song in menus (and its jacket) |
 | `debug_window` | Spawn the separate debug console |
 | `debug_windowsec` | Debug refresh interval in ms |
@@ -448,7 +455,7 @@ Presence elements:
 
 | Element | Content |
 |---------|---------|
-| Large image | jacket, or the `chunithm` asset; tooltip `CHUNITHM Mate` / `CHUNITHM X-VERSE-X`, or `Name [rating] \| CHUNITHM <version>` with `debug_charname=true` (no game name for an unsupported `version`) |
+| Large image | jacket, or `game/<version>.png` from the asset DB in menus / when a jacket is missing (falls back to the `chunithm` asset); tooltip `CHUNITHM Mate` / `CHUNITHM X-VERSE-X`, or `Name [rating] \| CHUNITHM <version>` with `debug_charname=true` (no game name for an unsupported `version`) |
 | Small image | character portrait when `charshow=true` (penguin otherwise); tooltip `Name [rating]`, or the character name with `debug_charname=true` |
 
 Difficulty and level stay in the `state` line while a chart is running

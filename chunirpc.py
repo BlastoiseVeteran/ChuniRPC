@@ -15,6 +15,14 @@ import msvcrt
 import xml.etree.ElementTree as ET
 from pypresence import Presence
 
+# A console that cannot encode Japanese must never break the update loop (e.g.
+# `python chunirpc.py > log.txt` on an English Windows install).
+for _stream in (sys.stdout, sys.stderr):
+    try:
+        _stream.reconfigure(errors="replace")
+    except Exception:
+        pass
+
 # --- CONFIGURATION ---
 CLIENT_ID = "1537573654798274570"
 
@@ -38,6 +46,13 @@ DEFAULT_JACKET_IMAGES_URL = (
 )
 DEFAULT_CHARA_IMAGES_URL = (
     "https://cdn.jsdelivr.net/gh/BlastoiseVeteran/chunirpc-asset-db@main/chara/{id}.png"
+)
+
+# Menu / no-jacket large image for a supported version. jsDelivr caches newly
+# pushed files for a while, so the raw GitHub URL is the fallback.
+GAME_IMAGE_URLS = (
+    "https://cdn.jsdelivr.net/gh/BlastoiseVeteran/chunirpc-asset-db@main/game/{version}.png",
+    "https://raw.githubusercontent.com/BlastoiseVeteran/chunirpc-asset-db/main/game/{version}.png",
 )
 
 # Game name shown in the large image tooltip. Only versions the DLL supports
@@ -69,6 +84,27 @@ def _clip(text, limit=DISCORD_TEXT_LIMIT):
         return None
     text = str(text)
     return text if len(text) <= limit else text[:limit - 1] + "\u2026"
+
+
+def asset_url_available(url):
+    """True when Discord will be able to fetch the image right now."""
+    try:
+        response = requests.head(url, timeout=10, allow_redirects=True)
+        if response.status_code == 405:  # HEAD not allowed
+            response = requests.get(url, timeout=10, stream=True)
+            response.close()
+        return response.status_code == 200
+    except Exception:
+        return False
+
+
+def first_asset_url(templates, **values):
+    """First template that resolves to an existing file, or None."""
+    for template in templates:
+        url = template.format(**values)
+        if asset_url_available(url):
+            return url
+    return None
 
 
 def load_asset_ids(base_url):
@@ -807,7 +843,25 @@ def main():
     if not (chara_assets_ok and jacket_assets_ok):
         print("[!] Asset host unreachable - using the Discord application assets.")
 
-    fallback_image = str(config.get("fallback_image_url") or DEFAULT_LARGE_IMAGE)
+    version = str(config.get("version") or "").strip()
+    game_name = GAME_NAMES.get(version)
+
+    # Menus / no jacket: show the version artwork from the asset DB. A custom
+    # fallback_image_url always wins; if the artwork is not reachable (host
+    # down, file not uploaded yet) the "chunithm" application asset is used
+    # and retried once a minute below.
+    configured_fallback = str(config.get("fallback_image_url") or "")
+    game_image_missing = False
+    if configured_fallback:
+        fallback_image = configured_fallback
+    else:
+        game_image = first_asset_url(GAME_IMAGE_URLS, version=version) if game_name else None
+        if game_image:
+            fallback_image = game_image
+        else:
+            fallback_image = DEFAULT_LARGE_IMAGE
+            game_image_missing = bool(game_name)
+
     injector = DllInjector(enabled=config.get("auto_inject", True))
     if injector.enabled:
         print(f"[*] Auto-inject enabled ({INJECTOR_NAME}).")
@@ -819,8 +873,8 @@ def main():
     if profile_buttons:
         print(f"[+] Profile button: {profile_buttons[0]['label']} -> {profile_url}")
 
-    game_name = GAME_NAMES.get(str(config.get("version") or "").strip())
     print(f"[*] Large image tooltip: {game_name or 'game name omitted (unsupported version)'}")
+    print(f"[*] Menu image: {fallback_image}")
 
     print(f"[*] Waiting for chunirpc_hook.dll on {PIPE_NAME} ...")
     bridge = GameStatePipe()
@@ -854,12 +908,19 @@ def main():
 
         # While the asset host is down, retry it once a minute so images come
         # back on their own when GitHub/CDN recovers.
-        if (not chara_assets_ok or not jacket_assets_ok) and time.monotonic() >= next_asset_check:
+        if (not chara_assets_ok or not jacket_assets_ok or game_image_missing) \
+                and time.monotonic() >= next_asset_check:
             next_asset_check = time.monotonic() + 60.0
             chara_icon_ids, chara_assets_ok = load_asset_ids(chara_template)
             jacket_icon_ids, jacket_assets_ok = load_asset_ids(jacket_template)
             if chara_assets_ok and jacket_assets_ok:
                 print("[+] Asset host reachable again.")
+            if game_image_missing:
+                game_image = first_asset_url(GAME_IMAGE_URLS, version=version)
+                if game_image:
+                    fallback_image = game_image
+                    game_image_missing = False
+                    print("[+] Version artwork available again.")
 
         snapshot = bridge.latest()
 
@@ -1026,7 +1087,7 @@ def main():
             else:
                 large_text = game_name
 
-            rpc_kwargs = {"large_image": fallback_image}
+            rpc_kwargs = {"large_image": fallback_image, "name": APP_NAME}
             if large_text:
                 rpc_kwargs["large_text"] = large_text
 
