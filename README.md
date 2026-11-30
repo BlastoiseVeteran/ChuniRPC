@@ -224,10 +224,12 @@ A 128x128 PNG portrait for every character (`icons/<id>.png`, plus
 `icons/manifest.json` with the names), generated from the game's own
 `data/A000/ddsImage/ddsImage<id>/CHU_UI_Character_*_02.dds` textures, is
 published at
-[`BlastoiseVeteran/chunithm-charas`](https://github.com/BlastoiseVeteran/chunithm-charas):
+[`BlastoiseVeteran/chunithm-rpc-assets`](https://github.com/BlastoiseVeteran/chunithm-rpc-assets),
+which also hosts the fallback/logo images:
 
 ```ini
-chara_images_url=https://cdn.jsdelivr.net/gh/BlastoiseVeteran/chunithm-charas@main/icons/{id}.png
+chara_images_url=https://cdn.jsdelivr.net/gh/BlastoiseVeteran/chunithm-rpc-assets@main/icons/{id}.png
+fallback_image_url=https://cdn.jsdelivr.net/gh/BlastoiseVeteran/chunithm-rpc-assets@main/game/mate.png
 ```
 
 Leave the key empty to keep the placeholder asset. Discord resolves external
@@ -254,9 +256,17 @@ The DLL picks its pointer-chain table from `version=` in `config.ini`:
 The state-machine hooks are version-agnostic: they locate each class through its
 mode-name string (`PlayModeSelect`, `CheckContinue`) and validate the shared
 transition prologue, so PLAYING_CHART / RESULTS / menus work on both builds with
-no per-version data. Only the memory chains differ; if `version` is missing,
-2.50 is assumed. The service starts with `[core] signature profile ...` in
-`chunirpc_hook.log`.
+no per-version data.
+
+The DLL also **auto-detects the version by the host image size** (`0x1E9E000`
+Mate, `0x1E5E000` X-VERSE-X), so one build works in any supported install
+without touching `config.ini`; `version=` is only a fallback. Adding a new
+version means adding one entry to the profile table in `signatures.h`. The
+service logs `[core] signature profile ...` at startup.
+
+**Status:** Mate (2.50) chains are verified. X-VERSE-X (2.47) roots and hooks
+are verified, but the deeper chain offsets are still being confirmed - song /
+name / rating can read as 0 there until that is finished.
 
 ## Discord application name
 
@@ -272,6 +282,27 @@ client_id=1537573654798274570   ; e.g. the "CHUNITHM Mate" application
 The Discord Social SDK does not help here - it also displays the application
 name - so the realistic choices are one app per version (recommended) or a
 single generic "ChuniRPC" app with the version shown in the text fields.
+
+## Development
+
+The whole program (client, DLL source, injector, docs) lives in a local git
+repository at `bin\rpc`. Runtime output is ignored via `.gitignore`:
+
+```bat
+git status
+git add -A
+git commit -m "..."
+```
+
+`deploy.bat` pushes the program to another install's `bin\rpc` folder, keeping
+that install's `config.ini`:
+
+```bat
+deploy.bat "K:\Arcade Games\Chunithm\X-VERSE-X\SDHD 2.47\bin\rpc"
+```
+
+If the target game is running, the new DLL is staged as `chunirpc_hook.dll.next`
+and applied on the next launch.
 
 ## Reverse engineering notes (SDHD 2.50)
 
@@ -381,7 +412,8 @@ Parsed only by the Python client:
 | `profile_service` / `profile_id` | Optional AquaDX profile button |
 | `xml_dirs` | Comma-separated `Music.xml` / `Chara.xml` search paths |
 | `auto_inject` | Inject `chunirpc_hook.dll` when the game is up (default `true`) |
-| `chara_images_url` | Portrait URL template with `{id}`, e.g. `https://cdn.jsdelivr.net/gh/BlastoiseVeteran/chunithm-charas@main/icons/{id}.png` |
+| `chara_images_url` | Portrait URL template with `{id}`, e.g. `https://cdn.jsdelivr.net/gh/BlastoiseVeteran/chunithm-rpc-assets@main/icons/{id}.png` |
+| `fallback_image_url` | Large image used in menus / when a jacket is missing (default: the version logo from the asset repo) |
 | `debug_menu_song` | Show the hovered song in menus (and its jacket) |
 | `debug_window` | Spawn the separate debug console |
 | `debug_windowsec` | Debug refresh interval in ms |
