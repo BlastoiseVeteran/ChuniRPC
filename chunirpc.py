@@ -57,24 +57,26 @@ def _clip(text, limit=DISCORD_TEXT_LIMIT):
 
 
 def load_asset_ids(base_url):
-    """Ids that actually have a hosted file, or None if it cannot be known.
+    """Returns (ids, reachable).
 
-    Reads `manifest.json` next to the assets so an id added by a game update
-    but not yet generated falls back instead of 404ing.
+    `ids` is the set of hosted ids, or None when there is no manifest (in which
+    case every id is assumed to exist). `reachable` is False when the host could
+    not be contacted at all, which lets the caller use the Discord application
+    assets instead of dead URLs while GitHub/CDN is down.
     """
     if not base_url or "{id}" not in base_url:
-        return None
+        return None, True
     try:
         manifest_url = base_url.rsplit("/", 1)[0] + "/manifest.json"
         response = requests.get(manifest_url, timeout=10)
         if response.status_code != 200:
-            return None
+            return None, True  # host answered, just no manifest
         payload = response.json()
         if not isinstance(payload, dict):
-            return None
-        return {int(key) for key in payload.keys()}
+            return None, True
+        return {int(key) for key in payload.keys()}, True
     except Exception:
-        return None
+        return None, False
 
 def load_config():
     config_path = "config.ini"
@@ -629,12 +631,17 @@ def main():
             print("[!] Discord not detected. Retrying in 5 seconds...")
             time.sleep(5)
 
-    chara_icon_ids = load_asset_ids(config.get("chara_images_url", ""))
-    jacket_icon_ids = load_asset_ids(config.get("jacket_images_url", ""))
+    chara_template = str(config.get("chara_images_url") or "")
+    jacket_template = str(config.get("jacket_images_url") or "")
+
+    chara_icon_ids, chara_assets_ok = load_asset_ids(chara_template)
+    jacket_icon_ids, jacket_assets_ok = load_asset_ids(jacket_template)
     if chara_icon_ids is not None:
         print(f"[+] Character icon manifest: {len(chara_icon_ids)} ids.")
     if jacket_icon_ids is not None:
         print(f"[+] Jacket manifest: {len(jacket_icon_ids)} ids.")
+    if not (chara_assets_ok and jacket_assets_ok):
+        print("[!] Asset host unreachable - using the Discord application assets.")
 
     fallback_image = str(config.get("fallback_image_url") or DEFAULT_LARGE_IMAGE)
     injector = DllInjector(enabled=config.get("auto_inject", True))
@@ -658,6 +665,7 @@ def main():
     last_rating = None
     last_chara_id = None
     next_discord_attempt = 0.0
+    next_asset_check = 0.0
 
     while True:
         # Discord restarts are common; rebuild the RPC socket instead of
@@ -671,6 +679,15 @@ def main():
                 print("[+] Reconnected to Discord RPC.")
             except Exception:
                 next_discord_attempt = time.monotonic() + 5.0
+
+        # While the asset host is down, retry it once a minute so images come
+        # back on their own when GitHub/CDN recovers.
+        if (not chara_assets_ok or not jacket_assets_ok) and time.monotonic() >= next_asset_check:
+            next_asset_check = time.monotonic() + 60.0
+            chara_icon_ids, chara_assets_ok = load_asset_ids(chara_template)
+            jacket_icon_ids, jacket_assets_ok = load_asset_ids(jacket_template)
+            if chara_assets_ok and jacket_assets_ok:
+                print("[+] Asset host reachable again.")
 
         snapshot = bridge.latest()
 
@@ -797,9 +814,8 @@ def main():
 
             # 1) Zetaraku database (by title, world's-end keys included),
             # 2) the hosted asset DB (by song id), 3) the "chunithm" asset.
-            jacket_template = str(config.get("jacket_images_url") or "")
             jacket_url = zeta_db.get(song_title) if song_title else None
-            if not jacket_url and jacket_template and song_id > 0 and (
+            if not jacket_url and jacket_assets_ok and jacket_template and song_id > 0 and (
                     jacket_icon_ids is None or song_id in jacket_icon_ids):
                 jacket_url = jacket_template.replace("{id}", str(song_id))
             final_jacket_url = jacket_url if jacket_url else fallback_image
@@ -853,13 +869,12 @@ def main():
                     rpc_kwargs["small_image"] = DEFAULT_CHARA_ASSET
                     rpc_kwargs["small_text"] = DEFAULT_CHARA_NAME
                 else:
-                    # A character we know but have no portrait for (new game
-                    # update, not regenerated yet) falls back to the penguin.
-                    image_id = chara_id
-                    if chara_icon_ids is not None and chara_id not in chara_icon_ids:
-                        image_id = 0
-                    if chara_image_url:
-                        rpc_kwargs["small_image"] = chara_image_url.replace("{id}", str(image_id))
+                    # Portrait only when the id is hosted and the host is up;
+                    # otherwise the Discord "penguin" asset (also covers a game
+                    # update whose character has not been generated yet).
+                    hosted = (chara_icon_ids is None or chara_id in chara_icon_ids)
+                    if chara_image_url and chara_assets_ok and hosted:
+                        rpc_kwargs["small_image"] = chara_image_url.replace("{id}", str(chara_id))
                     else:
                         rpc_kwargs["small_image"] = DEFAULT_CHARA_ASSET
                     rpc_kwargs["small_text"] = chara_name_rpc
