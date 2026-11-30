@@ -69,15 +69,15 @@ inline const Profile kProfileSDHD250{
 // --- SDHD 2.47 (CHUNITHM X-VERSE-X) --------------------------------------
 // Chart chain verified live (song select resolves). The profile is a static
 // pointer at 0x01C74D44 (in .data) with the name pointer at +0x128 and the
-// rating at +0x1A8 (verified live: ＡＮＡＫＩＮ♪ / 977). The character id field
-// moved and is not located yet, so it stays disabled.
+// rating at +0x1A8 (verified live: ＡＮＡＫＩＮ♪ / 977). The character id sits in
+// the chart object at +0x1E0 (verified live: モコ = 21520, song 2184 next to it).
 inline const Profile kProfileSDHD247{
     "SDHD2.47",
     0x1E5E000u,
     {"chart", kChartPattern, 0x0186037Cu, {0x3C, 0x04, 0x1AC, 0x1D8}, 2},
     {"player_name", nullptr, 0x01874D44u, {0x128, 0x00}, -1},
     {"rating", nullptr, 0x01874D44u, {0x1A8}, -1},
-    {"chara_id", nullptr, 0u, {}, -1},
+    {"chara_id", kChartPattern, 0x0186037Cu, {0x3C, 0x04, 0x1AC, 0x1E0}, 2},
 };
 
 // Combo is only telemetry now and the 2.50 slot is invalid; kept disabled.

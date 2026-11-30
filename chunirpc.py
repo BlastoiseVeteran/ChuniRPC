@@ -82,10 +82,9 @@ def load_config():
         try:
             with open(config_path, "w", encoding="utf-8") as f:
                 f.write("""[config]
-; The version of CHUNITHM you're running. Placeholder as this script
-; only officially supports SDHD 2.50 (CHUNITHM Mate).
-; Valid options: SDHD2.50
-version=SDHD2.50
+; The CHUNITHM version. Selects the memory-chain table in chunirpc_hook.dll.
+; Valid options: 2.50, 2.47
+version=2.50
 
 ; Uncomment this to override the name in the large image tooltip with
 ; a custom name. Maximum of 16 characters.
