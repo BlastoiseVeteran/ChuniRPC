@@ -308,8 +308,8 @@ client_id=1537573654798274570   ; e.g. the "CHUNITHM Mate" application
 
 ## Development
 
-The whole program (client, DLL source, injector, docs) lives in a local git
-repository at `bin\rpc`. Runtime output is ignored via `.gitignore`:
+The whole program (client, DLL source, injector, docs) lives in this
+repository. Runtime output is ignored via `.gitignore`:
 
 ```bat
 git status
