@@ -24,9 +24,10 @@ PROCESS_NAME = "chusanApp.exe"
 HOOK_DLL_NAME = "chunirpc_hook.dll"
 INJECTOR_NAME = "chunirpc_inject.exe"
 
-# Fallback large image (menus / no jacket). Hosted with the other assets.
-DEFAULT_LARGE_IMAGE = ("https://cdn.jsdelivr.net/gh/BlastoiseVeteran/"
-                       "chunithm-rpc-assets@main/game/2.50.png")
+# Discord application asset keys used when no URL is available. Upload the
+# images as "chunithm" and "penguin" in the Discord developer portal.
+DEFAULT_LARGE_IMAGE = "chunithm"
+DEFAULT_CHARA_ASSET = "penguin"
 
 APP_NAME = "ChuniRPC"
 APP_VERSION = "0.1.0"
@@ -55,11 +56,11 @@ def _clip(text, limit=DISCORD_TEXT_LIMIT):
     return text if len(text) <= limit else text[:limit - 1] + "\u2026"
 
 
-def load_chara_icon_ids(base_url):
-    """Ids that actually have a hosted PNG, or None if it cannot be known.
+def load_asset_ids(base_url):
+    """Ids that actually have a hosted file, or None if it cannot be known.
 
-    Reads `manifest.json` next to the icons so a character added by a game
-    update but not yet converted falls back to the penguin instead of a 404.
+    Reads `manifest.json` next to the assets so an id added by a game update
+    but not yet generated falls back instead of 404ing.
     """
     if not base_url or "{id}" not in base_url:
         return None
@@ -113,14 +114,17 @@ xml_dirs=../data/A000/, ./option
 ; Default: true
 auto_inject=true
 
-; Large image used in menus or when a chart has no jacket.
-; Default: the version's logo from the asset repo.
-fallback_image_url=https://cdn.jsdelivr.net/gh/BlastoiseVeteran/chunithm-rpc-assets@main/game/2.50.png
+; Large image used in menus or when a chart has no jacket. Leave empty to
+; use the "chunithm" Discord application asset (recommended).
+fallback_image_url=
 
-; Base URL for character portraits shown on the small image, with {id}
-; replaced by the character id. Example:
-;   https://cdn.jsdelivr.net/gh/BlastoiseVeteran/chunithm-rpc-assets@main/icons/{id}.png
-chara_images_url=https://cdn.jsdelivr.net/gh/BlastoiseVeteran/chunithm-rpc-assets@main/icons/{id}.png
+; Base URL for character portraits (small image), with {id} replaced by the
+; character id. Leave empty to use the "penguin" Discord application asset.
+chara_images_url=https://cdn.jsdelivr.net/gh/BlastoiseVeteran/chunirpc-asset-db@main/chara/{id}.png
+
+; Base URL for song jackets, with {id} replaced by the song id. Songs missing
+; from this set fall back to the Zetaraku database.
+jacket_images_url=https://cdn.jsdelivr.net/gh/BlastoiseVeteran/chunirpc-asset-db@main/jacket/{id}.jpg
 
 [debug]
 ; Set state field to show what song you're hovering over in the menus,
@@ -161,6 +165,7 @@ debug_charshow=false
         "auto_inject": config.getboolean("config", "auto_inject", fallback=True),
         "client_id": config.get("config", "client_id", fallback=CLIENT_ID),
         "fallback_image_url": config.get("config", "fallback_image_url", fallback=""),
+        "jacket_images_url": config.get("config", "jacket_images_url", fallback=""),
         "chara_images_url": config.get("config", "chara_images_url", fallback=""),
         "debug_menu_song": config.getboolean("debug", "debug_menu_song", fallback=False),
         "debug_window": config.getboolean("debug", "debug_window", fallback=False),
@@ -616,9 +621,12 @@ def main():
             print("[!] Discord not detected. Retrying in 5 seconds...")
             time.sleep(5)
 
-    chara_icon_ids = load_chara_icon_ids(config.get("chara_images_url", ""))
+    chara_icon_ids = load_asset_ids(config.get("chara_images_url", ""))
+    jacket_icon_ids = load_asset_ids(config.get("jacket_images_url", ""))
     if chara_icon_ids is not None:
         print(f"[+] Character icon manifest: {len(chara_icon_ids)} ids.")
+    if jacket_icon_ids is not None:
+        print(f"[+] Jacket manifest: {len(jacket_icon_ids)} ids.")
 
     fallback_image = str(config.get("fallback_image_url") or DEFAULT_LARGE_IMAGE)
     injector = DllInjector(enabled=config.get("auto_inject", True))
@@ -779,7 +787,14 @@ def main():
             default_level = "\uff1f" if diff_id == 5 else "?"  # WORLD'S END shows ï¼Ÿ
             level_str = song_info.get("levels", {}).get(diff_id, default_level) if song_info else default_level
 
-            jacket_url = zeta_db.get(song_title) if song_title else None
+            # Hosted jackets are keyed by song id (complete per install); the
+            # Zetaraku DB by title is the fallback for anything not generated.
+            jacket_template = str(config.get("jacket_images_url") or "")
+            jacket_url = None
+            if jacket_template and song_id > 0 and (jacket_icon_ids is None or song_id in jacket_icon_ids):
+                jacket_url = jacket_template.replace("{id}", str(song_id))
+            elif song_title:
+                jacket_url = zeta_db.get(song_title)
             final_jacket_url = jacket_url if jacket_url else fallback_image
 
             # --- DEBUG WINDOW STATE EXPORT ---
@@ -827,8 +842,8 @@ def main():
 
             if config.get("charshow", False):
                 if not chara_known:
-                    # No character could be read at all: placeholder + penguin.
-                    rpc_kwargs["small_image"] = "assetplaceholder"
+                    # No character could be read at all: penguin + its name.
+                    rpc_kwargs["small_image"] = DEFAULT_CHARA_ASSET
                     rpc_kwargs["small_text"] = DEFAULT_CHARA_NAME
                 else:
                     # A character we know but have no portrait for (new game
@@ -839,7 +854,7 @@ def main():
                     if chara_image_url:
                         rpc_kwargs["small_image"] = chara_image_url.replace("{id}", str(image_id))
                     else:
-                        rpc_kwargs["small_image"] = "assetplaceholder"
+                        rpc_kwargs["small_image"] = DEFAULT_CHARA_ASSET
                     rpc_kwargs["small_text"] = chara_name_rpc
                 rpc_kwargs["large_text"] = f"{tooltip_text} | {APP_NAME} {APP_VERSION}"
             else:

@@ -224,15 +224,18 @@ A 128x128 PNG portrait for every character (`icons/<id>.png`, plus
 `icons/manifest.json` with the names), generated from the game's own
 `data/A000/ddsImage/ddsImage<id>/CHU_UI_Character_*_02.dds` textures, is
 published at
-[`BlastoiseVeteran/chunithm-rpc-assets`](https://github.com/BlastoiseVeteran/chunithm-rpc-assets),
+[`BlastoiseVeteran/chunirpc-asset-db`](https://github.com/BlastoiseVeteran/chunirpc-asset-db),
 which also hosts the fallback/logo images:
 
 ```ini
-chara_images_url=https://cdn.jsdelivr.net/gh/BlastoiseVeteran/chunithm-rpc-assets@main/icons/{id}.png
-fallback_image_url=https://cdn.jsdelivr.net/gh/BlastoiseVeteran/chunithm-rpc-assets@main/game/mate.png
+chara_images_url=https://cdn.jsdelivr.net/gh/BlastoiseVeteran/chunirpc-asset-db@main/chara/{id}.png
+fallback_image_url=https://cdn.jsdelivr.net/gh/BlastoiseVeteran/chunirpc-asset-db@main/game/mate.png
 ```
 
-Leave the key empty to keep the placeholder asset. Discord resolves external
+Song jackets are hosted the same way (`jacket/{id}.jpg`, 256x256, generated
+from every installed version) so songs missing from the Zetaraku database still
+get art. Leave either key empty to fall back to the Discord application assets
+`penguin` (character) and `chunithm` (large image). Discord resolves external
 image URLs server-side, so the images must be publicly hosted (localhost will
 not work).
 
@@ -416,8 +419,9 @@ Parsed only by the Python client:
 | `profile_service` / `profile_id` | Optional AquaDX profile button |
 | `xml_dirs` | Comma-separated `Music.xml` / `Chara.xml` search paths |
 | `auto_inject` | Inject `chunirpc_hook.dll` when the game is up (default `true`) |
-| `chara_images_url` | Portrait URL template with `{id}`, e.g. `https://cdn.jsdelivr.net/gh/BlastoiseVeteran/chunithm-rpc-assets@main/icons/{id}.png` |
-| `fallback_image_url` | Large image used in menus / when a jacket is missing (default: the version logo from the asset repo) |
+| `chara_images_url` | Portrait URL template with `{id}`, e.g. `https://cdn.jsdelivr.net/gh/BlastoiseVeteran/chunirpc-asset-db@main/chara/{id}.png` |
+| `fallback_image_url` | Large image used in menus / when a jacket is missing. Empty uses the `chunithm` Discord asset |
+| `jacket_images_url` | Jacket URL template with `{id}` (song id), e.g. `https://cdn.jsdelivr.net/gh/BlastoiseVeteran/chunirpc-asset-db@main/jacket/{id}.jpg` |
 | `debug_menu_song` | Show the hovered song in menus (and its jacket) |
 | `debug_window` | Spawn the separate debug console |
 | `debug_windowsec` | Debug refresh interval in ms |
