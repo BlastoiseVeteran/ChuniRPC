@@ -264,9 +264,13 @@ without touching `config.ini`; `version=` is only a fallback. Adding a new
 version means adding one entry to the profile table in `signatures.h`. The
 service logs `[core] signature profile ...` at startup.
 
-**Status:** Mate (2.50) chains are verified. X-VERSE-X (2.47) roots and hooks
-are verified, but the deeper chain offsets are still being confirmed - song /
-name / rating can read as 0 there until that is finished.
+**Status:** Mate (2.50) is fully verified. X-VERSE-X (2.47) has hooks, the
+chart chain, the player name and the rating working: the profile is a static
+pointer at `0x01C74D44`, name at `+0x128`, rating at `+0x1A8`. The character id
+field moved and has not been located yet, so `chara_id` is unknown on 2.47.
+
+The `version=` value is authoritative (see `FindProfile`); the image size is
+only used when it names no known version.
 
 ## Discord application name
 

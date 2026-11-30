@@ -103,11 +103,15 @@ DWORD WINAPI WorkerThreadProc(LPVOID /*param*/) {
     hooks::Initialize();
 
     const std::string version = ReadConfiguredVersion();
+    const sig::Profile* configured = sig::FindProfile(version.c_str());
     const sig::Profile& profile =
-        module.valid() ? sig::ProfileForImageSize(static_cast<std::uint32_t>(module.size))
-                       : sig::ProfileFor(version.c_str());
-    Log("[core] signature profile %s (image size 0x%X, config version '%s')", profile.version,
-        static_cast<unsigned>(module.size), version.empty() ? "?" : version.c_str());
+        configured != nullptr
+            ? *configured
+            : (module.valid() ? sig::ProfileForImageSize(static_cast<std::uint32_t>(module.size))
+                              : sig::kProfileSDHD250);
+    Log("[core] signature profile %s (config version '%s'%s)", profile.version,
+        version.empty() ? "?" : version.c_str(),
+        configured != nullptr ? "" : ", detected");
 
     Tracker tracker(module, profile);
     tracker.ResolveSignatures();

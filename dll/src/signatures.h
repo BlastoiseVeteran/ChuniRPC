@@ -67,29 +67,35 @@ inline const Profile kProfileSDHD250{
 };
 
 // --- SDHD 2.47 (CHUNITHM X-VERSE-X) --------------------------------------
-// Roots found by scanning the 2.47 image (patterns match once, same shapes).
-// The chain offsets are carried over from 2.50 and are confirmed at runtime:
-// the DLL logs every resolved slot and the tracker sanity-checks the values.
+// Chart chain verified live (song select resolves). The profile is a static
+// pointer at 0x01C74D44 (in .data) with the name pointer at +0x128 and the
+// rating at +0x1A8 (verified live: ＡＮＡＫＩＮ♪ / 977). The character id field
+// moved and is not located yet, so it stays disabled.
 inline const Profile kProfileSDHD247{
     "SDHD2.47",
     0x1E5E000u,
     {"chart", kChartPattern, 0x0186037Cu, {0x3C, 0x04, 0x1AC, 0x1D8}, 2},
-    {"player_name", kChartPattern, 0x0186037Cu, {0x3C, 0x04, 0x224, 0x184, 0x00}, 2},
-    {"rating", kRatingPattern, 0x01878E6Cu, {0x90, 0x1C, 0x04, 0x224, 0x1A8}, 2},
-    {"chara_id", kChartPattern, 0x0186037Cu, {0x3C, 0x04, 0x224, 0x1B8}, 2},
+    {"player_name", nullptr, 0x01874D44u, {0x128, 0x00}, -1},
+    {"rating", nullptr, 0x01874D44u, {0x1A8}, -1},
+    {"chara_id", nullptr, 0u, {}, -1},
 };
 
 // Combo is only telemetry now and the 2.50 slot is invalid; kept disabled.
 inline const FieldSignature kComboChain{"combo", nullptr, 0u, {}, -1};
 
-// Picks the chain table from the `version=` value in config.ini.
-inline const Profile& ProfileFor(const char* version) {
-    if (version != nullptr && (std::strstr(version, "2.47") != nullptr ||
-                               std::strstr(version, "X-VERSE") != nullptr ||
-                               std::strstr(version, "X-VERSE-X") != nullptr)) {
-        return kProfileSDHD247;
+// Picks the chain table from `version=` in config.ini. Returns nullptr for an
+// unknown value so the caller can fall back to image-size detection.
+inline const Profile* FindProfile(const char* version) {
+    if (version == nullptr || version[0] == '\0') {
+        return nullptr;
     }
-    return kProfileSDHD250;
+    if (std::strstr(version, "2.47") != nullptr || std::strstr(version, "X-VERSE") != nullptr) {
+        return &kProfileSDHD247;
+    }
+    if (std::strstr(version, "2.50") != nullptr || std::strstr(version, "Mate") != nullptr) {
+        return &kProfileSDHD250;
+    }
+    return nullptr;
 }
 
 // Auto-detects by the host image size, so one DLL build works in every
