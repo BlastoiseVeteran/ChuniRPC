@@ -1,5 +1,7 @@
 # runtime output / local settings
-config.ini
+*.ini
+!configexample.ini
+config.BAK*
 debug_state.json
 chunirpc_hook.log
 chunirpc_hook.log.*
@@ -10,6 +12,7 @@ __pycache__/
 *.pyc
 *.lnk
 preview/
+penguin/
 
 # build output
 dll/build/

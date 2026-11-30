@@ -1,7 +1,7 @@
-# CHUNITHM Mate Discord RPC (hybrid DLL + Python)
+# CHUNITHM Discord RPC (hybrid DLL + Python)
 
-A Discord Rich Presence client for CHUNITHM Mate (SDHD 2.50), split into two
-processes with a hard boundary:
+A Discord Rich Presence client for CHUNITHM (SDHD 2.50 Mate and 2.47
+X-VERSE-X), split into two processes with a hard boundary:
 
 * **`chunirpc_hook.dll`** (injected into `chusanApp.exe`, x86) does **only**
   memory reading, MinHook detours and IPC. No XML, no HTTP, no Discord.
@@ -32,8 +32,9 @@ chunirpc.py                          ▼
 
 ## Quick start (double-click)
 
-`rpc\Start ChuniRPC.bat` (and the `bin\ChuniRPC.lnk` shortcut) starts everything
-with one double-click:
+Copy this folder into your game's `bin` folder as `rpc` (so you end up with
+`...\SDHD 2.50\bin\rpc\chunirpc.py`), edit `config.ini` once, then double-click
+`Start ChuniRPC.bat`:
 
 * ensures the Python dependencies are installed (only on first run),
 * starts `chunirpc.py`, which **injects the DLL by itself**,
@@ -49,9 +50,9 @@ Start the game before or after - the client waits, then hooks it.
 [>] Browsing: エンドマークに希望と涙を添えて | ＡＮＡＫＩＮ♪ [9.45]
 ```
 
-The `.lnk` stores absolute paths, so it is only valid for this installation;
-on another machine, right-click `Start ChuniRPC.bat` -> *Send to* ->
-*Desktop (create shortcut)*.
+The paths in `config.ini` are relative to this folder, so nothing has to be
+edited per machine beyond that file. Right-click `Start ChuniRPC.bat` ->
+*Send to* -> *Desktop (create shortcut)* if you want a desktop icon.
 
 ## State model
 
@@ -74,11 +75,12 @@ bin/rpc/
 ├─ chunirpc.py              Python client (config, XML, jackets, Discord)
 ├─ Start ChuniRPC.bat       double-click launcher (installs deps, runs client)
 ├─ requirements.txt         requests + pypresence
+├─ configexample.ini        default config copied to config.ini on first run
 ├─ chunirpc_hook.dll        built DLL (copied here by CMake)
 ├─ chunirpc_inject.exe      x86 injector used by the client
-├─ chunirpc_hook.log        DLL log (created next to the DLL)
-├─ config.ini
-├─ debug_state.json
+├─ chunirpc_hook.log        DLL log (runtime, ignored)
+├─ config.ini               your settings (runtime, ignored)
+├─ debug_state.json         debug window snapshot (runtime, ignored)
 └─ dll/                     DLL source
    ├─ CMakeLists.txt
    ├─ build.bat
@@ -150,7 +152,7 @@ Set `auto_inject=false` in `config.ini` if you prefer to inject yourself.
 **Manual / launcher integration (optional).**
 
 ```bat
-chunirpc_inject.exe chusanApp.exe "K:\...\bin\rpc\chunirpc_hook.dll"
+chunirpc_inject.exe chusanApp.exe chunirpc_hook.dll
 ```
 
 Add `--wait` if you want it to block until the game appears (useful inside your
@@ -185,7 +187,7 @@ easiest way to confirm the hook is alive.
 
 ## 3. Run the Python client
 
-Either double-click **`Start ChuniRPC.bat`** / **`bin\ChuniRPC.lnk`**, or:
+Either double-click **`Start ChuniRPC.bat`**, or:
 
 ```bat
 pip install requests pypresence
@@ -224,13 +226,13 @@ A 128x128 PNG portrait for every character (`chara/<id>.png`, plus
 `chara/manifest.json` with the names), generated from the game's own
 `data/A000/ddsImage/ddsImage<id>/CHU_UI_Character_*_02.dds` textures, is
 published at
-[`BlastoiseVeteran/chunirpc-asset-db`](https://github.com/BlastoiseVeteran/chunirpc-asset-db),
-which also hosts the fallback/logo images:
+[`BlastoiseVeteran/chunirpc-asset-db`](https://github.com/BlastoiseVeteran/chunirpc-asset-db).
+The client uses that database by default; the two `*_images_url` keys only
+need to be set to override it:
 
 ```ini
-chara_images_url=https://cdn.jsdelivr.net/gh/BlastoiseVeteran/chunirpc-asset-db@main/chara/{id}.png
-jacket_images_url=https://cdn.jsdelivr.net/gh/BlastoiseVeteran/chunirpc-asset-db@main/jacket/{id}.jpg
-fallback_image_url=
+;jacket_images_url=https://example.com/song/{id}.png
+;chara_images_url=https://example.com/char/{id}.png
 ```
 
 Song jackets are resolved in this order:
@@ -241,17 +243,18 @@ Song jackets are resolved in this order:
    version, matched by song id),
 3. the `chunithm` Discord application asset.
 
-Character portraits fall back to the `penguin` application asset. Leave either
-key empty to always use the application assets. Discord resolves external image
-URLs server-side, so the images must be publicly hosted (localhost will not
-work).
+Character portraits fall back to the `penguin` application asset. Discord
+resolves external image URLs server-side, so the images must be publicly
+hosted (localhost will not work).
 
-Fallbacks with `debug_charshow=true`:
+Fallbacks:
 
-* character read but no portrait for that id (e.g. a character added by a game
-  update before the portraits were regenerated) -> the `penguin` asset;
-* no character could be read at all (title screen, attract demo, before a card
-  is in) -> the `penguin` asset with the チュウニペンギン tooltip.
+* `charshow=true` (default) shows the selected character on the small image;
+  the penguin is used when no character could be read (title screen, attract
+  demo, before a card is in), when the id has no portrait yet (a character
+  added by a game update), or when the asset host is unreachable.
+* `debug_charname=true` puts the character name on the small image tooltip and
+  `Name [rating] | CHUNITHM <version>` on the large image tooltip.
 
 
 ## Game versions
@@ -260,8 +263,8 @@ The DLL picks its pointer-chain table from `version=` in `config.ini`:
 
 | `version` | Game | Status |
 |-----------|------|--------|
-| `SDHD2.50` | CHUNITHM Mate | verified |
-| `SDHD2.47` | CHUNITHM X-VERSE-X | roots + hooks verified, chain offsets being confirmed at runtime |
+| `2.50` | CHUNITHM Mate | verified |
+| `2.47` | CHUNITHM X-VERSE-X | verified |
 
 The state-machine hooks are version-agnostic: they locate each class through its
 mode-name string (`PlayModeSelect`, `CheckContinue`) and validate the shared
@@ -274,10 +277,10 @@ without touching `config.ini`; `version=` is only a fallback. Adding a new
 version means adding one entry to the profile table in `signatures.h`. The
 service logs `[core] signature profile ...` at startup.
 
-**Status:** Mate (2.50) is fully verified. X-VERSE-X (2.47) has hooks, the
-chart chain, the player name and the rating working: the profile is a static
-pointer at `0x01C74D44`, name at `+0x128`, rating at `+0x1A8`. The character id
-field moved and has not been located yet, so `chara_id` is unknown on 2.47.
+**Status:** both versions are fully verified. X-VERSE-X (2.47) uses the chart
+chain at `0x01C6037C` for the song and character (`chara` at chart `+0x1E0`),
+and the profile static pointer at `0x01C74D44` for the name (`+0x128`) and
+rating (`+0x1A8`).
 
 The `version=` value is authoritative (see `FindProfile`); the image size is
 only used when it names no known version.
@@ -285,17 +288,23 @@ only used when it names no known version.
 ## Discord application name
 
 The `Playing <name>` header is the Discord **application** name. RPC cannot
-change it at runtime, so the way to show the current game version is to
-register one application per version in the Developer Portal (free and
-instant) and point `client_id` at the right one:
+change it at runtime. The large image tooltip is set by the client instead,
+using the `version=` value:
+
+| `version` | Large image tooltip |
+|-----------|---------------------|
+| `2.50` | `CHUNITHM Mate` |
+| `2.47` | `CHUNITHM X-VERSE-X` |
+| anything else | no game name (the tooltip is empty, or `Name [rating]` with `debug_charname=true`) |
+
+With `debug_charname=true` the tooltip becomes `Name [rating] | CHUNITHM Mate`
+(or just `Name [rating]` for an unsupported version). To also change the
+`Playing <name>` header, register one application per version in the Developer
+Portal (free and instant) and point `client_id` at the right one:
 
 ```ini
 client_id=1537573654798274570   ; e.g. the "CHUNITHM Mate" application
 ```
-
-The Discord Social SDK does not help here - it also displays the application
-name - so the realistic choices are one app per version (recommended) or a
-single generic "ChuniRPC" app with the version shown in the text fields.
 
 ## Development
 
@@ -307,16 +316,6 @@ git status
 git add -A
 git commit -m "..."
 ```
-
-`deploy.bat` pushes the program to another install's `bin\rpc` folder, keeping
-that install's `config.ini`:
-
-```bat
-deploy.bat "K:\Arcade Games\Chunithm\X-VERSE-X\SDHD 2.47\bin\rpc"
-```
-
-If the target game is running, the new DLL is staged as `chunirpc_hook.dll.next`
-and applied on the next launch.
 
 ## Reverse engineering notes (SDHD 2.50)
 
@@ -421,19 +420,20 @@ Parsed only by the Python client:
 
 | Key | Meaning |
 |-----|---------|
-| `version` | `SDHD2.50` (default artwork selector) |
+| `version` | `2.50` / `2.47`; selects the chain table and the large image tooltip |
 | `custom_name` | Overrides the name read from memory (max 16 chars) |
+| `charshow` | Show the selected character on the small image instead of the penguin (default `true`); tooltips are unaffected |
 | `profile_service` / `profile_id` | Optional AquaDX profile button |
 | `xml_dirs` | Comma-separated `Music.xml` / `Chara.xml` search paths |
 | `auto_inject` | Inject `chunirpc_hook.dll` when the game is up (default `true`) |
-| `chara_images_url` | Portrait URL template with `{id}`, e.g. `https://cdn.jsdelivr.net/gh/BlastoiseVeteran/chunirpc-asset-db@main/chara/{id}.png` |
+| `chara_images_url` | Overrides the portrait URL template with `{id}` (default: the hosted asset DB) |
+| `jacket_images_url` | Overrides the jacket URL template with `{id}` (default: the hosted asset DB) |
 | `fallback_image_url` | Large image used in menus / when a jacket is missing. Empty uses the `chunithm` Discord asset |
-| `jacket_images_url` | Jacket URL template with `{id}` (song id), e.g. `https://cdn.jsdelivr.net/gh/BlastoiseVeteran/chunirpc-asset-db@main/jacket/{id}.jpg` |
 | `debug_menu_song` | Show the hovered song in menus (and its jacket) |
 | `debug_window` | Spawn the separate debug console |
 | `debug_windowsec` | Debug refresh interval in ms |
 | `debug_windowlog` | Append instead of clearing the debug console |
-| `debug_charshow` | Show the character name as the small image tooltip |
+| `debug_charname` | Character name on the small tooltip, `Name [rating] \| CHUNITHM <version>` on the large one |
 
 ## RPC mapping
 
@@ -448,8 +448,8 @@ Presence elements:
 
 | Element | Content |
 |---------|---------|
-| Large image | jacket, or the `chunithm` asset; tooltip `ChuniRPC 0.1.0`, or `Name [rating] \| ChuniRPC 0.1.0` when `debug_charshow=true` |
-| Small image | penguin portrait with `Name [rating]`; with `debug_charshow=true`, the selected character's portrait with the character name |
+| Large image | jacket, or the `chunithm` asset; tooltip `CHUNITHM Mate` / `CHUNITHM X-VERSE-X`, or `Name [rating] \| CHUNITHM <version>` with `debug_charname=true` (no game name for an unsupported `version`) |
+| Small image | character portrait when `charshow=true` (penguin otherwise); tooltip `Name [rating]`, or the character name with `debug_charname=true` |
 
 Difficulty and level stay in the `state` line while a chart is running
 (`MASTER [14+]`), exactly like the original script. Overlong titles are

@@ -32,6 +32,21 @@ DEFAULT_CHARA_ASSET = "penguin"
 APP_NAME = "ChuniRPC"
 APP_VERSION = "0.1.0"
 
+# Built-in image databases, used when the config keys are commented out.
+DEFAULT_JACKET_IMAGES_URL = (
+    "https://cdn.jsdelivr.net/gh/BlastoiseVeteran/chunirpc-asset-db@main/jacket/{id}.jpg"
+)
+DEFAULT_CHARA_IMAGES_URL = (
+    "https://cdn.jsdelivr.net/gh/BlastoiseVeteran/chunirpc-asset-db@main/chara/{id}.png"
+)
+
+# Game name shown in the large image tooltip. Only versions the DLL supports
+# have an entry; anything else omits the game name from the tooltip.
+GAME_NAMES = {
+    "2.50": "CHUNITHM Mate",
+    "2.47": "CHUNITHM X-VERSE-X",
+}
+
 # States reported by the DLL.
 STATE_IDLE = "IDLE"
 STATE_BROWSING = "BROWSING_MENUS"
@@ -78,20 +93,36 @@ def load_asset_ids(base_url):
     except Exception:
         return None, False
 
-def load_config():
-    config_path = "config.ini"
-    
-    if not os.path.exists(config_path):
-        try:
-            with open(config_path, "w", encoding="utf-8") as f:
-                f.write("""[config]
+def _first_bool(config, *options, default=False):
+    """First option that exists wins; keeps old config keys working."""
+    for section, option in options:
+        if config.has_option(section, option):
+            return config.getboolean(section, option)
+    return default
+
+
+DEFAULT_CONFIG = """[config]
 ; The CHUNITHM version. Selects the memory-chain table in chunirpc_hook.dll.
 ; Valid options: 2.50, 2.47
 version=2.50
 
+; Inject chunirpc_hook.dll into chusanApp.exe automatically when the game is
+; running but the pipe is not. Requires chunirpc_inject.exe.
+; Default: true
+auto_inject=true
+
+; Comma-separated list of directories to search for .xml/Option files.
+; Default: ../../data/A000/, ../option
+xml_dirs=../../data/A000/, ../option
+
 ; Uncomment this to override the name in the large image tooltip with
 ; a custom name. Maximum of 16 characters.
 ;custom_name=ChusanPlayer
+
+; Shows your selected character as the small image. If false, it will show
+; Chuni Penguin instead.
+; Default: true
+charshow=true
 
 ; Uncomment this to enable a button that links others to a specified
 ; game profile. Currently only supports AquaDX.
@@ -99,34 +130,23 @@ version=2.50
 ;profile_service=aquadx
 
 ; Your user for the specified profile service.
-; Example: https://aquadx.net/u/username
-profile_id=username
+; Example: abcdef makes the RPC button link to https://aquadx.net/u/abcdef
+;profile_id=abcdef
 
-; Discord application id. Discord shows the *application name* as
-; "Playing <name>", so register one application per game version and put its
-; id here to label the presence with that version. Default: ChuniRPC.
+; Uncomment this to change the application ID
 ;client_id=1537573654798274570
 
-; Comma-separated list of directories to search for .xml/Option files.
-; Default: ../data/A000/, ./option
-xml_dirs=../data/A000/, ./option
+; Uncomment this to change the image database used for song jackets.
+; {id} will be filled with the song ID.
+; Alternatively, you can provide an asset key from your Discord application
+; or link to a static image.
+;jacket_images_url=https://example.com/song/{id}.png
 
-; Inject chunirpc_hook.dll into chusanApp.exe automatically when the game is
-; running but the pipe is not. Requires chunirpc_inject.exe next to this file.
-; Default: true
-auto_inject=true
-
-; Large image used in menus or when a chart has no jacket. Leave empty to
-; use the "chunithm" Discord application asset (recommended).
-fallback_image_url=
-
-; Base URL for character portraits (small image), with {id} replaced by the
-; character id. Leave empty to use the "penguin" Discord application asset.
-chara_images_url=https://cdn.jsdelivr.net/gh/BlastoiseVeteran/chunirpc-asset-db@main/chara/{id}.png
-
-; Base URL for song jackets, with {id} replaced by the song id. Songs missing
-; from this set fall back to the Zetaraku database.
-jacket_images_url=https://cdn.jsdelivr.net/gh/BlastoiseVeteran/chunirpc-asset-db@main/jacket/{id}.jpg
+; Uncomment this to change the image database used for character images.
+; {id} will be filled with the character ID.
+; Alternatively, you can provide an asset key from your Discord application
+; or link to a static image.
+;chara_images_url=https://example.com/char/{id}.png
 
 [debug]
 ; Set state field to show what song you're hovering over in the menus,
@@ -144,11 +164,29 @@ debug_windowsec=2000
 ; Default: false
 debug_windowlog=false
 
-; Set small image key and tooltip to show your current character/name.
-; The big image tooltip shows your name+rating instead. Character images
-; won't show until the character id can be read from memory.
-debug_charshow=false
-""")
+; Set small image tooltip to show your current character's name.
+; The big image tooltip shows your name+rating instead.
+debug_charname=false
+"""
+
+
+def load_config():
+    config_path = "config.ini"
+    
+    if not os.path.exists(config_path):
+        try:
+            # Ship configexample.ini next to the script: copying it keeps the
+            # template and the generated config in sync.
+            template_path = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                         "configexample.ini")
+            if os.path.exists(template_path):
+                with open(template_path, "r", encoding="utf-8") as src:
+                    default_text = src.read()
+            else:
+                default_text = DEFAULT_CONFIG
+
+            with open(config_path, "w", encoding="utf-8") as f:
+                f.write(default_text)
             print("[*] Created default config.ini file.")
         except Exception as e:
             print(f"[!] Error creating config.ini: {e}")
@@ -157,25 +195,40 @@ debug_charshow=false
     config.read(config_path, encoding="utf-8")
     
     return {
-        "version": config.get("config", "version", fallback="SDHD2.50"),
+        "version": config.get("config", "version", fallback="2.50"),
         "custom_name_enabled": config.has_option("config", "custom_name"),
         "custom_name": config.get("config", "custom_name", fallback="Guest"),
         "profile_button_enabled": config.has_option("config", "profile_service"),
         "profile_service": config.get("config", "profile_service", fallback="aquadx"),
         "profile_id": config.get("config", "profile_id", fallback=""),
-        "xml_dirs": [d.strip() for d in config.get("config", "xml_dirs", fallback="../data/A000/, ./option").split(",")],
+        "xml_dirs": [d.strip() for d in config.get("config", "xml_dirs",
+                                                   fallback="../../data/A000/, ../option").split(",")],
         "auto_inject": config.getboolean("config", "auto_inject", fallback=True),
         "client_id": config.get("config", "client_id", fallback=CLIENT_ID),
         "fallback_image_url": config.get("config", "fallback_image_url", fallback=""),
-        "jacket_images_url": config.get("config", "jacket_images_url", fallback=""),
-        "chara_images_url": config.get("config", "chara_images_url", fallback=""),
+        "jacket_images_url": config.get("config", "jacket_images_url",
+                                        fallback=DEFAULT_JACKET_IMAGES_URL),
+        "chara_images_url": config.get("config", "chara_images_url",
+                                       fallback=DEFAULT_CHARA_IMAGES_URL),
         "debug_menu_song": config.getboolean("debug", "debug_menu_song", fallback=False),
         "debug_window": config.getboolean("debug", "debug_window", fallback=False),
         "debug_windowsec": config.getint("debug", "debug_windowsec", fallback=2000),
         "debug_windowlog": config.getboolean("debug", "debug_windowlog", fallback=False),
-        # config.ini has always used debug_charshow; accept the short name too.
-        "charshow": config.getboolean("debug", "debug_charshow",
-                                      fallback=config.getboolean("debug", "charshow", fallback=False))
+        # The character replaces the penguin on the small image (tooltips are
+        # untouched). Older configs used debug_charshow for both the image and
+        # the tooltips, so it is honoured for the image too.
+        "charshow": _first_bool(config,
+                                ("config", "charshow"),
+                                ("config", "showchar"),
+                                ("debug", "debug_charshow"),
+                                ("debug", "charshow"),
+                                default=True),
+        # Character name in the small tooltip and name+rating on the big image.
+        # Older configs called this debug_charshow.
+        "debug_charname": _first_bool(config,
+                                      ("debug", "debug_charname"),
+                                      ("debug", "debug_charshow"),
+                                      default=False)
     }
 
 # --- DATABASE FETCHERS ---
@@ -680,6 +733,15 @@ def main():
     elif config.get("auto_inject", True) and injector.missing:
         print(f"[!] {INJECTOR_NAME} is missing; inject {HOOK_DLL_NAME} manually.")
 
+    profile_buttons = build_profile_buttons(config)
+    profile_url = profile_buttons[0]["url"] if profile_buttons else ""
+    if profile_buttons:
+        print(f"[+] Profile button: {profile_buttons[0]['label']} -> {profile_url}")
+        print("    (Discord hides activity buttons from the account that sets them)")
+
+    game_name = GAME_NAMES.get(str(config.get("version") or "").strip())
+    print(f"[*] Large image tooltip: {game_name or 'game name omitted (unsupported version)'}")
+
     print(f"[*] Waiting for chunirpc_hook.dll on {PIPE_NAME} ...")
     bridge = GameStatePipe()
     bridge.start()
@@ -875,52 +937,57 @@ def main():
                         pass
             # ---------------------------------
 
-            # Only touch Discord when something actually changed
-            key = (state, song_id, diff_id, chara_known, chara_id, tooltip_text, song_title, final_jacket_url)
+            # Version -> game name for the large image tooltip. An unsupported
+            # version leaves the game name out entirely.
+            game_name = GAME_NAMES.get(str(config.get("version") or "").strip())
+
+            if config.get("debug_charname", False):
+                large_text = f"{tooltip_text} | {game_name}" if game_name else tooltip_text
+            else:
+                large_text = game_name
+
+            rpc_kwargs = {"large_image": fallback_image}
+            if large_text:
+                rpc_kwargs["large_text"] = large_text
+
+            # charshow only swaps the small image (character instead of the
+            # penguin); the tooltips are unaffected. debug_charname puts the
+            # character name on the small tooltip and moves name+rating to the
+            # big one.
+            chara_image_url = str(config.get("chara_images_url") or "")
+            chara_portrait = None
+            if config.get("charshow", True) and chara_known:
+                # Portrait only when the id is hosted and the host is up;
+                # otherwise the Discord "penguin" asset (also covers a game
+                # update whose character has not been generated yet).
+                hosted = (chara_icon_ids is None or chara_id in chara_icon_ids)
+                if chara_image_url and chara_assets_ok and hosted:
+                    chara_portrait = chara_image_url.replace("{id}", str(chara_id))
+
+            rpc_kwargs["small_image"] = chara_portrait or DEFAULT_CHARA_ASSET
+
+            if config.get("debug_charname", False):
+                rpc_kwargs["small_text"] = chara_name_rpc if chara_known else DEFAULT_CHARA_NAME
+            else:
+                rpc_kwargs["small_text"] = tooltip_text
+
+            if profile_buttons:
+                rpc_kwargs["buttons"] = profile_buttons
+                # Discord does not show activity buttons to the account that
+                # sets them; the image link keeps the profile one click away.
+                if profile_url:
+                    rpc_kwargs["large_url"] = profile_url
+
+            # Only touch Discord when something actually changed. The portrait
+            # is part of the key because it changes when the asset host recovers.
+            key = (
+                state, song_id, diff_id, chara_known, chara_id, tooltip_text,
+                song_title, final_jacket_url, rpc_kwargs.get("small_image"),
+                rpc_kwargs.get("small_text"), rpc_kwargs.get("large_text"),
+            )
             if key == last_key:
                 time.sleep(0.2)
                 continue
-
-            # Base RPC configuration. The big image tooltip is the app name, or
-            # the name+rating when the character takes over the small image.
-            rpc_kwargs = {
-                "large_image": fallback_image,
-                "large_text": f"{APP_NAME} {APP_VERSION}",
-            }
-
-            # Small image: name+rating by default, on the penguin portrait. With
-            # debug_charshow the character goes there and the name+rating moves
-            # to the big tooltip.
-            chara_image_url = str(config.get("chara_images_url") or "")
-
-            if config.get("charshow", False):
-                if not chara_known:
-                    # No character could be read at all: penguin + its name.
-                    rpc_kwargs["small_image"] = DEFAULT_CHARA_ASSET
-                    rpc_kwargs["small_text"] = DEFAULT_CHARA_NAME
-                else:
-                    # Portrait only when the id is hosted and the host is up;
-                    # otherwise the Discord "penguin" asset (also covers a game
-                    # update whose character has not been generated yet).
-                    hosted = (chara_icon_ids is None or chara_id in chara_icon_ids)
-                    if chara_image_url and chara_assets_ok and hosted:
-                        rpc_kwargs["small_image"] = chara_image_url.replace("{id}", str(chara_id))
-                    else:
-                        rpc_kwargs["small_image"] = DEFAULT_CHARA_ASSET
-                    rpc_kwargs["small_text"] = chara_name_rpc
-                rpc_kwargs["large_text"] = f"{tooltip_text} | {APP_NAME} {APP_VERSION}"
-            else:
-                # Default look: the penguin on the small image, name+rating in
-                # its tooltip, app name on the big tooltip.
-                if chara_image_url:
-                    rpc_kwargs["small_image"] = chara_image_url.replace("{id}", "0")
-                else:
-                    rpc_kwargs["small_image"] = "chunipen"
-                rpc_kwargs["small_text"] = tooltip_text
-
-            rpc_buttons = build_profile_buttons(config)
-            if rpc_buttons:
-                rpc_kwargs["buttons"] = rpc_buttons
 
             if state == STATE_IDLE:
                 print(f"[>] Navigating Menus | {tooltip_text}")
