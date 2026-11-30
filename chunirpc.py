@@ -55,8 +55,8 @@ GAME_IMAGE_URLS = (
     "https://raw.githubusercontent.com/BlastoiseVeteran/chunirpc-asset-db/main/game/{version}.png",
 )
 
-# Game name shown in the large image tooltip. Only versions the DLL supports
-# have an entry; anything else omits the game name from the tooltip.
+# Game name used for the "Playing <name>" header. Only versions the DLL
+# supports have an entry; anything else keeps APP_NAME.
 GAME_NAMES = {
     "2.50": "CHUNITHM Mate",
     "2.47": "CHUNITHM X-VERSE-X",
@@ -232,8 +232,8 @@ auto_inject=true
 ; Default: ../../data/A000/, ../option
 xml_dirs=../../data/A000/, ../option
 
-; Uncomment this to override the name in the large image tooltip with
-; a custom name. Maximum of 16 characters.
+; Uncomment this to override the player name with a custom name.
+; Maximum of 16 characters.
 ;custom_name=ChusanPlayer
 
 ; Shows your selected character as the small image. If false, it will show
@@ -888,7 +888,10 @@ def main():
     if profile_buttons:
         print(f"[+] Profile button: {profile_buttons[0]['label']} -> {profile_url}")
 
-    print(f"[*] Large image tooltip: {game_name or 'game name omitted (unsupported version)'}")
+    activity_name = game_name or APP_NAME
+
+    print(f"[*] Activity name: {activity_name}")
+    print(f"[*] Large image tooltip: {APP_NAME} {APP_VERSION}")
     print(f"[*] Menu image: {fallback_image}")
 
     print(f"[*] Waiting for chunirpc_hook.dll on {PIPE_NAME} ...")
@@ -1108,16 +1111,16 @@ def main():
                         pass
             # ---------------------------------
 
-            # Version -> game name for the large image tooltip. An unsupported
-            # version leaves the game name out entirely.
-            game_name = GAME_NAMES.get(str(config.get("version") or "").strip())
+            # The "Playing <name>" header carries the game version; the large
+            # image tooltip identifies the client instead of repeating it.
+            tool_text = f"{APP_NAME} {APP_VERSION}"
 
             if config.get("debug_charname", False) and profile_known:
-                large_text = f"{tooltip_text} | {game_name}" if game_name else tooltip_text
+                large_text = f"{tooltip_text} | {tool_text}"
             else:
-                large_text = game_name
+                large_text = tool_text
 
-            rpc_kwargs = {"large_image": fallback_image, "name": APP_NAME}
+            rpc_kwargs = {"large_image": fallback_image, "name": activity_name}
             if large_text:
                 rpc_kwargs["large_text"] = large_text
 

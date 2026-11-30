@@ -259,7 +259,7 @@ Fallbacks:
   or when the asset host is unreachable. The last known character is kept
   through chart/map transitions, when the game rebuilds its objects.
 * `debug_charname=true` puts the character name on the small image tooltip and
-  `Name [rating] | CHUNITHM <version>` on the large image tooltip.
+  `Name [rating] | ChuniRPC 0.1.0` on the large image tooltip.
 
 
 ## Game versions
@@ -292,23 +292,21 @@ only used when it names no known version.
 
 ## Discord application name
 
-The `Playing <name>` header is normally the Discord **application** name, and
-Discord caches it: renaming the app in the Developer Portal can keep showing the
-old name for a long time. The client sends the activity name `ChuniRPC`
-explicitly, so the header follows `APP_NAME` in `chunirpc.py` instead of the
-cached registry entry.
+The `Playing <name>` header comes from `version=`. The client sends the game
+name as the activity name, so it reads `Playing CHUNITHM Mate` / `Playing
+CHUNITHM X-VERSE-X` even though the Discord application itself is ChuniRPC:
 
-The large image tooltip is set by the client using the `version=` value:
+| `version` | Header | Large image tooltip |
+|-----------|--------|---------------------|
+| `2.50` | `CHUNITHM Mate` | `ChuniRPC 0.1.0` |
+| `2.47` | `CHUNITHM X-VERSE-X` | `ChuniRPC 0.1.0` |
+| anything else | `ChuniRPC` | `ChuniRPC 0.1.0` |
 
-| `version` | Large image tooltip |
-|-----------|---------------------|
-| `2.50` | `CHUNITHM Mate` |
-| `2.47` | `CHUNITHM X-VERSE-X` |
-| anything else | no game name (the tooltip is empty, or `Name [rating]` with `debug_charname=true`) |
+The tooltip identifies the client instead of repeating the header. With
+`debug_charname=true` it becomes `Name [rating] | ChuniRPC 0.1.0`.
 
-With `debug_charname=true` the tooltip becomes `Name [rating] | CHUNITHM Mate`
-(or just `Name [rating]` for an unsupported version). `client_id` selects the
-Discord application (default: the ChuniRPC app):
+`client_id` selects the Discord application (default: the ChuniRPC app); the
+activity name is independent of it:
 
 ```ini
 ;client_id=1234567890
@@ -428,7 +426,7 @@ Parsed only by the Python client:
 
 | Key | Meaning |
 |-----|---------|
-| `version` | `2.50` / `2.47`; selects the chain table and the large image tooltip |
+| `version` | `2.50` / `2.47`; selects the chain table and the `Playing <name>` header |
 | `custom_name` | Overrides the name read from memory (max 16 chars) |
 | `charshow` | Show the selected character on the small image instead of the penguin (default `true`); tooltips are unaffected |
 | `profile_service` / `profile_id` | Optional AquaDX profile button |
@@ -441,7 +439,7 @@ Parsed only by the Python client:
 | `debug_window` | Spawn the separate debug console |
 | `debug_windowsec` | Debug refresh interval in ms |
 | `debug_windowlog` | Append instead of clearing the debug console |
-| `debug_charname` | Character name on the small tooltip, `Name [rating] \| CHUNITHM <version>` on the large one |
+| `debug_charname` | Character name on the small tooltip, `Name [rating] \| ChuniRPC 0.1.0` on the large one |
 
 ## RPC mapping
 
@@ -456,7 +454,7 @@ Presence elements:
 
 | Element | Content |
 |---------|---------|
-| Large image | jacket, or `game/<version>.png` from the asset DB in menus / when a jacket is missing (falls back to the `chunithm` asset); tooltip `CHUNITHM Mate` / `CHUNITHM X-VERSE-X`, or `Name [rating] \| CHUNITHM <version>` with `debug_charname=true` (no game name for an unsupported `version`) |
+| Large image | jacket, or `game/<version>.png` from the asset DB in menus / when a jacket is missing (falls back to the `chunithm` asset); tooltip `ChuniRPC 0.1.0`, or `Name [rating] \| ChuniRPC 0.1.0` with `debug_charname=true` |
 | Small image | character portrait when `charshow=true` (penguin otherwise); hidden until a card/profile is read; tooltip `Name [rating]`, or the character name with `debug_charname=true` |
 
 Difficulty and level stay in the `state` line while a chart is running
