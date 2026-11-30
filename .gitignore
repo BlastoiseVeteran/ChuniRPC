@@ -1,0 +1,15 @@
+# runtime output / local settings
+config.ini
+debug_state.json
+chunirpc_hook.log
+chunirpc_hook.log.*
+chunirpc_hook.dll
+chunirpc_hook.dll.next
+chunirpc_inject.exe
+__pycache__/
+*.pyc
+*.lnk
+preview/
+
+# build output
+dll/build/
