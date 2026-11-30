@@ -179,23 +179,42 @@ debug_charshow=false
     }
 
 # --- DATABASE FETCHERS ---
+# The first URL is the dataset the arcade-songs site itself loads; it is
+# generated from the complete upstream database (including collab/delisted
+# songs). The GitHub mirror is used if the CDN cannot be reached.
+ZETARAKU_DATABASE_URLS = (
+    "https://dp4p6x0xfi5o9.cloudfront.net/chunithm/data.json",
+    "https://raw.githubusercontent.com/BlastoiseVeteran/arcade-songs-fetch/master/data/chunithm/data.json",
+)
+
+
 def load_zetaraku_database():
-    print("[*] Fetching automated jacket database from GitHub...")
+    print("[*] Fetching automated jacket database from arcade-songs.zetaraku.dev...")
+    data = None
+    for url in ZETARAKU_DATABASE_URLS:
+        try:
+            r = requests.get(url, timeout=30)
+            if r.status_code != 200:
+                print(f"[!] {url} returned HTTP {r.status_code}")
+                continue
+            payload = r.json()
+            if payload.get("songs"):
+                data = payload
+                break
+        except Exception as e:
+            print(f"[!] {url} failed: {e}")
+
+    if not data:
+        print("[!] Could not load the automated jacket database.")
+        return {}
+
     try:
-        url = "https://raw.githubusercontent.com/BlastoiseVeteran/arcade-songs-fetch/master/data/chunithm/data.json"
-        r = requests.get(url)
-        
-        if r.status_code != 200:
-            print(f"[!] Failed to fetch. HTTP Status: {r.status_code}")
-            return {}
-            
-        data = r.json()
         zeta_db = {}
-        
-        for song in data.get("songs", []):
+
+        def index_song(song, overwrite):
             image_name = song.get("imageName")
             if not image_name:
-                continue
+                return
 
             url = f"https://dp4p6x0xfi5o9.cloudfront.net/chunithm/img/cover/{image_name}"
             # `songId` is the display key - "(WE) Title" for WORLD'S END - while
@@ -206,12 +225,23 @@ def load_zetaraku_database():
                 if key and key.startswith("(WE) "):
                     keys.add(key[5:])
             for key in keys:
-                if key:
+                if key and (overwrite or key not in zeta_db):
                     zeta_db[key] = url
-                
-        print(f"[+] Loaded {len(zeta_db)} jacket URLs from automated database.")
+
+        songs = data.get("songs", [])
+        # Standard charts first so a WORLD'S END arrangement of the same title
+        # does not replace the normal jacket.
+        for song in songs:
+            if not str(song.get("songId", "")).startswith("(WE) "):
+                index_song(song, True)
+        for song in songs:
+            if str(song.get("songId", "")).startswith("(WE) "):
+                index_song(song, False)
+
+        print(f"[+] Loaded {len(zeta_db)} jacket URLs from automated database "
+              f"({len(songs)} songs).")
         return zeta_db
-        
+
     except Exception as e:
         print(f"[!] Fatal error parsing database: {e}")
         return {}

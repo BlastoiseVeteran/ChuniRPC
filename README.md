@@ -220,8 +220,8 @@ The DLL sends one JSON object per line:
 
 ## Character icons
 
-A 128x128 PNG portrait for every character (`icons/<id>.png`, plus
-`icons/manifest.json` with the names), generated from the game's own
+A 128x128 PNG portrait for every character (`chara/<id>.png`, plus
+`chara/manifest.json` with the names), generated from the game's own
 `data/A000/ddsImage/ddsImage<id>/CHU_UI_Character_*_02.dds` textures, is
 published at
 [`BlastoiseVeteran/chunirpc-asset-db`](https://github.com/BlastoiseVeteran/chunirpc-asset-db),
@@ -229,22 +229,29 @@ which also hosts the fallback/logo images:
 
 ```ini
 chara_images_url=https://cdn.jsdelivr.net/gh/BlastoiseVeteran/chunirpc-asset-db@main/chara/{id}.png
-fallback_image_url=https://cdn.jsdelivr.net/gh/BlastoiseVeteran/chunirpc-asset-db@main/game/mate.png
+jacket_images_url=https://cdn.jsdelivr.net/gh/BlastoiseVeteran/chunirpc-asset-db@main/jacket/{id}.jpg
+fallback_image_url=
 ```
 
-Song jackets are hosted the same way (`jacket/{id}.jpg`, 256x256, generated
-from every installed version) so songs missing from the Zetaraku database still
-get art. Leave either key empty to fall back to the Discord application assets
-`penguin` (character) and `chunithm` (large image). Discord resolves external
-image URLs server-side, so the images must be publicly hosted (localhost will
-not work).
+Song jackets are resolved in this order:
+
+1. the [arcade-songs](https://arcade-songs.zetaraku.dev/chunithm/) dataset
+   (matched by title, includes delisted/collab tracks),
+2. the hosted set (`jacket/{id}.jpg`, 256x256, generated from every installed
+   version, matched by song id),
+3. the `chunithm` Discord application asset.
+
+Character portraits fall back to the `penguin` application asset. Leave either
+key empty to always use the application assets. Discord resolves external image
+URLs server-side, so the images must be publicly hosted (localhost will not
+work).
 
 Fallbacks with `debug_charshow=true`:
 
 * character read but no portrait for that id (e.g. a character added by a game
-  update before the icons were regenerated) -> `icons/0.png`, the penguin;
+  update before the portraits were regenerated) -> the `penguin` asset;
 * no character could be read at all (title screen, attract demo, before a card
-  is in) -> the `assetplaceholder` asset with the チュウニペンギン tooltip.
+  is in) -> the `penguin` asset with the チュウニペンギン tooltip.
 
 
 ## Game versions
@@ -441,7 +448,7 @@ Presence elements:
 
 | Element | Content |
 |---------|---------|
-| Large image | jacket (or `Mate1024.png`); tooltip `ChuniRPC 0.1.0`, or `Name [rating] \| ChuniRPC 0.1.0` when `debug_charshow=true` |
+| Large image | jacket, or the `chunithm` asset; tooltip `ChuniRPC 0.1.0`, or `Name [rating] \| ChuniRPC 0.1.0` when `debug_charshow=true` |
 | Small image | penguin portrait with `Name [rating]`; with `debug_charshow=true`, the selected character's portrait with the character name |
 
 Difficulty and level stay in the `state` line while a chart is running
@@ -451,9 +458,9 @@ never touched. In menus, `state` is `Title - Artist` when `debug_menu_song=true`
 otherwise empty. The character lookup treats id 0 as the default penguin,
 matching the game's Chara.xml.
 
-Jackets come from the Zetaraku database (matched by title) and fall back to
-`Mate1024.png`. `debug_state.json` mirrors the live snapshot for the debug
-window and is valid JSON.
+Jackets come from the arcade-songs dataset (matched by title), then the hosted
+per-id set, then the `chunithm` asset. `debug_state.json` mirrors the live
+snapshot for the debug window and is valid JSON.
 
 ## Troubleshooting
 
