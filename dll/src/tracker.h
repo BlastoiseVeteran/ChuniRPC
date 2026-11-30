@@ -45,6 +45,7 @@ private:
     std::int32_t latched_diff_ = 0;
     std::int32_t latched_rating_ = 0;
     bool has_latched_rating_ = false;
+    std::int32_t latched_chara_ = 0;
     std::string latched_name_;
 
     bool logged_chart_ = false;

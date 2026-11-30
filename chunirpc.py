@@ -437,6 +437,20 @@ def load_song_database(directories):
                                 song_id = int(name_elem.find("id").text)
                                 title = name_elem.find("str").text or "Unknown Track"
                                 artist = artist_elem.find("str").text if artist_elem is not None else "Unknown Artist"
+                                # WORLD'S END type kanji (【両】, 【狂】, ...). The
+                                # std entry carries id -1 / "Invalid" when unused.
+                                we_tag = ""
+                                we_tag_elem = root.find("worldsEndTagName")
+                                if we_tag_elem is not None:
+                                    tag_id_elem = we_tag_elem.find("id")
+                                    tag_str_elem = we_tag_elem.find("str")
+                                    if tag_str_elem is not None and tag_str_elem.text:
+                                        tag = tag_str_elem.text.strip()
+                                        tag_id_text = (tag_id_elem.text or "").strip() \
+                                            if tag_id_elem is not None else ""
+                                        if tag and tag.lower() != "invalid" \
+                                                and not tag_id_text.startswith("-"):
+                                            we_tag = tag
                                 
                                 levels = {}
                                 fumens = root.find("fumens")
@@ -461,7 +475,8 @@ def load_song_database(directories):
                                                         lvl += "+"
                                                     levels[d_id] = lvl
 
-                                song_db[song_id] = {"title": title, "artist": artist, "levels": levels}
+                                song_db[song_id] = {"title": title, "artist": artist, "levels": levels,
+                                                    "we_tag": we_tag or None}
                                 count += 1
                     except Exception:
                         continue
@@ -992,11 +1007,12 @@ def main():
                 chara_known = True
 
             # Retrieve Player Name (config override still wins)
+            read_name = str(snapshot.get("player_name") or "").strip()
             if config.get("custom_name_enabled", False):
                 # Hard limit of 16 characters applied here
                 player_name = str(config.get("custom_name", "Guest"))[:16]
             else:
-                player_name = str(snapshot.get("player_name") or "").strip()
+                player_name = read_name
 
             # Keep the last real name/rating: they also vanish with the object.
             if player_name:
@@ -1005,6 +1021,11 @@ def main():
                 player_name = last_name
             else:
                 player_name = "Guest"
+
+            # A card has been read when the game (or custom_name) gave a name.
+            # Until then there is no profile to show: no small image/tooltip.
+            profile_known = bool(config.get("custom_name_enabled")) or bool(read_name) \
+                or bool(last_name)
 
             # Rating arrives as a float (8.91); 0.00 is valid for a new account,
             # and null means the game could not read a profile at all.
@@ -1042,8 +1063,17 @@ def main():
                 song_artist = "CHUNITHM" if song_id > 0 else None
 
             diff_name = DIFFICULTY_MAP.get(diff_id, "PLAYING")
-            default_level = "\uff1f" if diff_id == 5 else "?"  # WORLD'S END shows ï¼Ÿ
-            level_str = song_info.get("levels", {}).get(diff_id, default_level) if song_info else default_level
+            if song_info:
+                levels = song_info.get("levels", {})
+                # WORLD'S END shows the WE type kanji (worldsEndTagName), then
+                # any explicit level text, then a fullwidth question mark.
+                level_str = song_info.get("we_tag") if diff_id == 5 else None
+                if not level_str:
+                    level_str = levels.get(diff_id)
+                if not level_str:
+                    level_str = "\uff1f" if diff_id == 5 else "?"
+            else:
+                level_str = "\uff1f" if diff_id == 5 else "?"
 
             # 1) Zetaraku database (by title, world's-end keys included),
             # 2) the hosted asset DB (by song id), 3) the "chunithm" asset.
@@ -1082,7 +1112,7 @@ def main():
             # version leaves the game name out entirely.
             game_name = GAME_NAMES.get(str(config.get("version") or "").strip())
 
-            if config.get("debug_charname", False):
+            if config.get("debug_charname", False) and profile_known:
                 large_text = f"{tooltip_text} | {game_name}" if game_name else tooltip_text
             else:
                 large_text = game_name
@@ -1091,26 +1121,29 @@ def main():
             if large_text:
                 rpc_kwargs["large_text"] = large_text
 
-            # charshow only swaps the small image (character instead of the
-            # penguin); the tooltips are unaffected. debug_charname puts the
-            # character name on the small tooltip and moves name+rating to the
-            # big one.
-            chara_image_url = str(config.get("chara_images_url") or "")
-            chara_portrait = None
-            if config.get("charshow", True) and chara_known:
-                # Portrait only when the id is hosted and the host is up;
-                # otherwise the Discord "penguin" asset (also covers a game
-                # update whose character has not been generated yet).
-                hosted = (chara_icon_ids is None or chara_id in chara_icon_ids)
-                if chara_image_url and chara_assets_ok and hosted:
-                    chara_portrait = chara_image_url.replace("{id}", str(chara_id))
+            # No card/profile yet: leave the small image and tooltip empty
+            # instead of showing "Guest [0.00]" and the penguin.
+            if profile_known:
+                # charshow only swaps the small image (character instead of the
+                # penguin); the tooltips are unaffected. debug_charname puts the
+                # character name on the small tooltip and moves name+rating to
+                # the big one.
+                chara_image_url = str(config.get("chara_images_url") or "")
+                chara_portrait = None
+                if config.get("charshow", True) and chara_known:
+                    # Portrait only when the id is hosted and the host is up;
+                    # otherwise the Discord "penguin" asset (also covers a game
+                    # update whose character has not been generated yet).
+                    hosted = (chara_icon_ids is None or chara_id in chara_icon_ids)
+                    if chara_image_url and chara_assets_ok and hosted:
+                        chara_portrait = chara_image_url.replace("{id}", str(chara_id))
 
-            rpc_kwargs["small_image"] = chara_portrait or DEFAULT_CHARA_ASSET
+                rpc_kwargs["small_image"] = chara_portrait or DEFAULT_CHARA_ASSET
 
-            if config.get("debug_charname", False):
-                rpc_kwargs["small_text"] = chara_name_rpc if chara_known else DEFAULT_CHARA_NAME
-            else:
-                rpc_kwargs["small_text"] = tooltip_text
+                if config.get("debug_charname", False):
+                    rpc_kwargs["small_text"] = chara_name_rpc if chara_known else DEFAULT_CHARA_NAME
+                else:
+                    rpc_kwargs["small_text"] = tooltip_text
 
             if profile_buttons:
                 rpc_kwargs["buttons"] = profile_buttons

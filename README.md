@@ -252,10 +252,12 @@ publicly hosted (localhost will not work).
 
 Fallbacks:
 
-* `charshow=true` (default) shows the selected character on the small image;
-  the penguin is used when no character could be read (title screen, attract
-  demo, before a card is in), when the id has no portrait yet (a character
-  added by a game update), or when the asset host is unreachable.
+* `charshow=true` (default) shows the selected character on the small image.
+  The small image and its tooltip stay hidden until a card/profile has been
+  read (so the AIME entry screen never shows "Guest [0.00]"), and the penguin
+  is used when the id has no portrait yet, when it is the default character,
+  or when the asset host is unreachable. The last known character is kept
+  through chart/map transitions, when the game rebuilds its objects.
 * `debug_charname=true` puts the character name on the small image tooltip and
   `Name [rating] | CHUNITHM <version>` on the large image tooltip.
 
@@ -455,7 +457,7 @@ Presence elements:
 | Element | Content |
 |---------|---------|
 | Large image | jacket, or `game/<version>.png` from the asset DB in menus / when a jacket is missing (falls back to the `chunithm` asset); tooltip `CHUNITHM Mate` / `CHUNITHM X-VERSE-X`, or `Name [rating] \| CHUNITHM <version>` with `debug_charname=true` (no game name for an unsupported `version`) |
-| Small image | character portrait when `charshow=true` (penguin otherwise); tooltip `Name [rating]`, or the character name with `debug_charname=true` |
+| Small image | character portrait when `charshow=true` (penguin otherwise); hidden until a card/profile is read; tooltip `Name [rating]`, or the character name with `debug_charname=true` |
 
 Difficulty and level stay in the `state` line while a chart is running
 (`MASTER [14+]`), exactly like the original script. Overlong titles are

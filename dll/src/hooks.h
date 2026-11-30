@@ -17,4 +17,7 @@ bool Installed();
 // State reported by the last detour that fired (sticky until the next one).
 bool LastState(GameState* state, unsigned long long* tick_ms);
 
+// Raw game-mode value from the last detour (sig::kGameMode*), or -1.
+int CurrentGameMode();
+
 }  // namespace chunirpc::hooks

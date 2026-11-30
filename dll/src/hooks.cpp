@@ -188,6 +188,10 @@ bool Installed() {
     return g_installed.load();
 }
 
+int CurrentGameMode() {
+    return g_game_mode.load(std::memory_order_relaxed);
+}
+
 bool LastState(GameState* state, unsigned long long* tick_ms) {
     bool known = false;
     const GameState mapped = MapToGameState(g_game_mode.load(std::memory_order_relaxed),

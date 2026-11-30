@@ -199,11 +199,16 @@ Snapshot Tracker::Sample() {
             IsValidSongId(snapshot.song_id) ? GameState::BrowsingMenus : GameState::Idle;
     }
 
-    // Profile fields only exist once a card is in (the Play scene). Before that
-    // - attract loop, AIME entry - the chains can point at unrelated UI memory
-    // and decode as garbage (e.g. "ï¾€ãƒ½â–¬hâŒ‚[â–¬"). The name is the validity gate:
-    // no sane name means no profile, so rating/chara are not reported either.
-    if (snapshot.state != GameState::Idle) {
+    // Profile fields only exist once a card is in. The attract loop can point
+    // the chains at unrelated UI memory that decodes as garbage, so the name is
+    // the validity gate: no sane name means no profile, and rating/chara are
+    // not reported either.
+    //
+    // AIME card entry is IDLE as well, but that is exactly when the profile
+    // starts loading, so IDLE reads are allowed there and skipped during the
+    // attract loop.
+    const bool card_entry = hooks::CurrentGameMode() == sig::kGameModeEntry;
+    if (snapshot.state != GameState::Idle || card_entry) {
         const std::uintptr_t name = mem::FollowChain(name_slot_, profile_.name.offsets);
         if (name != 0) {
             snapshot.player_name = ReadPlayerName(name);
@@ -226,6 +231,9 @@ Snapshot Tracker::Sample() {
                 // 0 is the default penguin and is a valid id.
                 if (mem::ReadI32(chara, &chara_id) && chara_id >= 0 && chara_id <= 99999) {
                     snapshot.chara_id = chara_id;
+                    if (chara_id > 0) {
+                        latched_chara_ = chara_id;
+                    }
                 }
             }
         }
@@ -245,6 +253,7 @@ Snapshot Tracker::Sample() {
         latched_name_.clear();
         latched_rating_ = 0;
         has_latched_rating_ = false;
+        latched_chara_ = 0;
     }
 
     if (!snapshot.player_name.empty()) {
@@ -259,6 +268,13 @@ Snapshot Tracker::Sample() {
     } else if (has_latched_rating_) {
         snapshot.rating_raw = latched_rating_;
         snapshot.has_rating = true;
+    }
+
+    // The chart/profile object is rebuilt when a chart starts and the chara
+    // field reads zero for the whole song; keep the last real id so the small
+    // image does not fall back to the penguin mid-chart.
+    if (snapshot.chara_id <= 0 && latched_chara_ > 0) {
+        snapshot.chara_id = latched_chara_;
     }
 
     const bool in_chart = snapshot.state == GameState::PlayingChart ||
