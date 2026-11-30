@@ -26,7 +26,7 @@ INJECTOR_NAME = "chunirpc_inject.exe"
 
 # Fallback large image (menus / no jacket). Hosted with the other assets.
 DEFAULT_LARGE_IMAGE = ("https://cdn.jsdelivr.net/gh/BlastoiseVeteran/"
-                       "chunithm-rpc-assets@main/game/mate.png")
+                       "chunithm-rpc-assets@main/game/2.50.png")
 
 APP_NAME = "ChuniRPC"
 APP_VERSION = "0.1.0"
@@ -115,7 +115,7 @@ auto_inject=true
 
 ; Large image used in menus or when a chart has no jacket.
 ; Default: the version's logo from the asset repo.
-fallback_image_url=https://cdn.jsdelivr.net/gh/BlastoiseVeteran/chunithm-rpc-assets@main/game/mate.png
+fallback_image_url=https://cdn.jsdelivr.net/gh/BlastoiseVeteran/chunithm-rpc-assets@main/game/2.50.png
 
 ; Base URL for character portraits shown on the small image, with {id}
 ; replaced by the character id. Example:
