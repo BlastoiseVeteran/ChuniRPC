@@ -42,7 +42,9 @@ ModuleRange MainModule() {
 }
 
 bool IsPlausiblePointer(std::uint32_t value) {
-    return value >= 0x00010000u && value < 0x7FFF0000u;
+    // chusanApp.exe is LARGE_ADDRESS_AWARE, so heap blocks (and the player
+    // name string) can sit above 2 GB. Only the unmappable top 64 KB is out.
+    return value >= 0x00010000u && value < 0xFFFF0000u;
 }
 
 bool IsExecutable(std::uintptr_t address) {

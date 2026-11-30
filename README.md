@@ -424,7 +424,7 @@ Parsed only by the Python client:
 | `custom_name` | Overrides the name read from memory (max 16 chars) |
 | `charshow` | Show the selected character on the small image instead of the penguin (default `true`); tooltips are unaffected |
 | `profile_service` / `profile_id` | Optional AquaDX profile button |
-| `xml_dirs` | Comma-separated `Music.xml` / `Chara.xml` search paths |
+| `xml_dirs` | Comma/semicolon/newline-separated `Music.xml` / `Chara.xml` search paths; quotes, `~`, `%VAR%`, relative and absolute paths all work |
 | `auto_inject` | Inject `chunirpc_hook.dll` when the game is up (default `true`) |
 | `chara_images_url` | Overrides the portrait URL template with `{id}` (default: the hosted asset DB) |
 | `jacket_images_url` | Overrides the jacket URL template with `{id}` (default: the hosted asset DB) |

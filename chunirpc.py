@@ -101,6 +101,86 @@ def _first_bool(config, *options, default=False):
     return default
 
 
+def _split_path_list(raw):
+    """Split a config directory list into normalised paths.
+
+    Commas, semicolons and newlines separate entries (Windows PATH style).
+    Entries may be quoted, so spaces and separators inside them are kept, and
+    both `"C:\\dir"` and `'C:\\dir'` work. Relative, absolute, `~` and
+    `%VAR%` paths are all accepted.
+    """
+    if not raw:
+        return []
+
+    # Split on separators that are not inside quotes.
+    entries = []
+    buffer = []
+    quote = None
+    for char in raw:
+        if quote:
+            buffer.append(char)
+            if char == quote:
+                quote = None
+        elif char in "\"'":
+            quote = char
+            buffer.append(char)
+        elif char in ",;\r\n":
+            entries.append("".join(buffer))
+            buffer = []
+        else:
+            buffer.append(char)
+    entries.append("".join(buffer))
+
+    paths = []
+    for entry in entries:
+        entry = entry.strip()
+        if not entry:
+            continue
+
+        # `"C:\a b" "D:\c"` on one line: split the quoted tokens apart.
+        tokens = [entry]
+        if '"' in entry or "'" in entry:
+            tokens = []
+            current = []
+            inner_quote = None
+            for char in entry:
+                if inner_quote:
+                    current.append(char)
+                    if char == inner_quote:
+                        inner_quote = None
+                elif char in "\"'":
+                    inner_quote = char
+                    current.append(char)
+                elif char.isspace():
+                    if current:
+                        tokens.append("".join(current))
+                        current = []
+                else:
+                    current.append(char)
+            if current:
+                tokens.append("".join(current))
+
+        for token in tokens:
+            token = token.strip()
+            if len(token) >= 2 and token[0] == token[-1] and token[0] in "\"'":
+                token = token[1:-1]
+            token = token.strip()
+            if not token:
+                continue
+            token = os.path.expandvars(os.path.expanduser(token))
+            paths.append(os.path.normpath(token))
+
+    # Drop duplicates (case-insensitive on Windows) but keep the order.
+    unique = []
+    seen = set()
+    for path in paths:
+        key = path.lower()
+        if key not in seen:
+            seen.add(key)
+            unique.append(path)
+    return unique
+
+
 DEFAULT_CONFIG = """[config]
 ; The CHUNITHM version. Selects the memory-chain table in chunirpc_hook.dll.
 ; Valid options: 2.50, 2.47
@@ -111,7 +191,8 @@ version=2.50
 ; Default: true
 auto_inject=true
 
-; Comma-separated list of directories to search for .xml/Option files.
+; Comma-, semicolon- or newline-separated list of directories to search for
+; .xml/Option files. Quotes are allowed for paths with spaces.
 ; Default: ../../data/A000/, ../option
 xml_dirs=../../data/A000/, ../option
 
@@ -133,8 +214,8 @@ charshow=true
 ; Example: abcdef makes the RPC button link to https://aquadx.net/u/abcdef
 ;profile_id=abcdef
 
-; Uncomment this to change the application ID
-;client_id=1537573654798274570
+; Uncomment this to change the application ID.
+;client_id=1234567890
 
 ; Uncomment this to change the image database used for song jackets.
 ; {id} will be filled with the song ID.
@@ -191,7 +272,7 @@ def load_config():
         except Exception as e:
             print(f"[!] Error creating config.ini: {e}")
 
-    config = configparser.ConfigParser()
+    config = configparser.ConfigParser(interpolation=None)
     config.read(config_path, encoding="utf-8")
     
     return {
@@ -201,8 +282,8 @@ def load_config():
         "profile_button_enabled": config.has_option("config", "profile_service"),
         "profile_service": config.get("config", "profile_service", fallback="aquadx"),
         "profile_id": config.get("config", "profile_id", fallback=""),
-        "xml_dirs": [d.strip() for d in config.get("config", "xml_dirs",
-                                                   fallback="../../data/A000/, ../option").split(",")],
+        "xml_dirs": _split_path_list(config.get("config", "xml_dirs",
+                                                   fallback="../../data/A000/, ../option")),
         "auto_inject": config.getboolean("config", "auto_inject", fallback=True),
         "client_id": config.get("config", "client_id", fallback=CLIENT_ID),
         "fallback_image_url": config.get("config", "fallback_image_url", fallback=""),
@@ -698,7 +779,7 @@ def main():
         atexit.register(_stop_process, debug_window)
     
     # Retrieve the XML directories from the config (with a fallback just in case)
-    user_xml_dirs = config.get("xml_dirs", ["../data/A000/", "./option"])
+    user_xml_dirs = config.get("xml_dirs") or _split_path_list("../../data/A000/, ../option")
     song_db = load_song_database(user_xml_dirs)
     chara_db = load_chara_database(user_xml_dirs)
     
@@ -737,7 +818,6 @@ def main():
     profile_url = profile_buttons[0]["url"] if profile_buttons else ""
     if profile_buttons:
         print(f"[+] Profile button: {profile_buttons[0]['label']} -> {profile_url}")
-        print("    (Discord hides activity buttons from the account that sets them)")
 
     game_name = GAME_NAMES.get(str(config.get("version") or "").strip())
     print(f"[*] Large image tooltip: {game_name or 'game name omitted (unsupported version)'}")
@@ -973,10 +1053,6 @@ def main():
 
             if profile_buttons:
                 rpc_kwargs["buttons"] = profile_buttons
-                # Discord does not show activity buttons to the account that
-                # sets them; the image link keeps the profile one click away.
-                if profile_url:
-                    rpc_kwargs["large_url"] = profile_url
 
             # Only touch Discord when something actually changed. The portrait
             # is part of the key because it changes when the asset host recovers.
