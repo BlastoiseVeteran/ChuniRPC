@@ -102,16 +102,28 @@ DWORD WINAPI WorkerThreadProc(LPVOID /*param*/) {
 
     hooks::Initialize();
 
+    // config.ini belongs to the install this DLL was copied from. if that
+    // doesn't match the host image, trust the size (covers a DLL from another
+    // install being injected into the wrong game).
     const std::string version = ReadConfiguredVersion();
     const sig::Profile* configured = sig::FindProfile(version.c_str());
-    const sig::Profile& profile =
-        configured != nullptr
-            ? *configured
-            : (module.valid() ? sig::ProfileForImageSize(static_cast<std::uint32_t>(module.size))
-                              : sig::kProfileSDHD250);
+    const sig::Profile* detected = module.valid()
+        ? &sig::ProfileForImageSize(static_cast<std::uint32_t>(module.size))
+        : nullptr;
+
+    const sig::Profile* picked = configured;
+    if (configured != nullptr && detected != nullptr &&
+        configured->image_size != module.size && detected->image_size == module.size) {
+        Log("[core] config version '%s' is for another build; using %s", version.c_str(),
+            detected->version);
+        picked = detected;
+    }
+    if (picked == nullptr) {
+        picked = detected != nullptr ? detected : &sig::kProfileSDHD250;
+    }
+    const sig::Profile& profile = *picked;
     Log("[core] signature profile %s (config version '%s'%s)", profile.version,
-        version.empty() ? "?" : version.c_str(),
-        configured != nullptr ? "" : ", detected");
+        version.empty() ? "?" : version.c_str(), picked == configured ? "" : ", detected");
 
     Tracker tracker(module, profile);
     tracker.ResolveSignatures();

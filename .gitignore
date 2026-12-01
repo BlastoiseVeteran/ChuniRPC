@@ -1,7 +1,7 @@
 # runtime output / local settings
 *.ini
-!configexample.ini
 config.BAK*
+configexample.ini
 debug_state.json
 chunirpc_hook.log
 chunirpc_hook.log.*

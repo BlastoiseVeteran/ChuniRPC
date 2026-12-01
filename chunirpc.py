@@ -1,6 +1,5 @@
 # ChuniRPC by BlastoiseVeteran
-# Version 0.1.0, released YYYY-MM-DD
-# Read the README for more info.
+# 0.1.0, released 2026-11-30
 
 import os
 import sys
@@ -15,32 +14,28 @@ import msvcrt
 import xml.etree.ElementTree as ET
 from pypresence import Presence
 
-# A console that cannot encode Japanese must never break the update loop (e.g.
-# `python chunirpc.py > log.txt` on an English Windows install).
+# cp1252 consoles choke on japanese, never let that kill the loop
 for _stream in (sys.stdout, sys.stderr):
     try:
         _stream.reconfigure(errors="replace")
     except Exception:
         pass
 
-# --- CONFIGURATION ---
 CLIENT_ID = "1537573654798274570"
 
-# State server hosted by chunirpc_hook.dll (injected into chusanApp.exe).
 PIPE_NAME = r"\\.\pipe\chunirpc"
 PROCESS_NAME = "chusanApp.exe"
 HOOK_DLL_NAME = "chunirpc_hook.dll"
 INJECTOR_NAME = "chunirpc_inject.exe"
 
-# Discord application asset keys used when no URL is available. Upload the
-# images as "chunithm" and "penguin" in the Discord developer portal.
+# app assets for default app id
+# if you want to override, you can change app id and keys in config.ini
 DEFAULT_LARGE_IMAGE = "chunithm"
 DEFAULT_CHARA_ASSET = "penguin"
 
 APP_NAME = "ChuniRPC"
 APP_VERSION = "0.1.0"
 
-# Built-in image databases, used when the config keys are commented out.
 DEFAULT_JACKET_IMAGES_URL = (
     "https://cdn.jsdelivr.net/gh/BlastoiseVeteran/chunirpc-asset-db@main/jacket/{id}.jpg"
 )
@@ -48,21 +43,44 @@ DEFAULT_CHARA_IMAGES_URL = (
     "https://cdn.jsdelivr.net/gh/BlastoiseVeteran/chunirpc-asset-db@main/chara/{id}.png"
 )
 
-# Menu / no-jacket large image for a supported version. jsDelivr caches newly
-# pushed files for a while, so the raw GitHub URL is the fallback.
+# jsdelivr caches new files; raw github doesn't
 GAME_IMAGE_URLS = (
     "https://cdn.jsdelivr.net/gh/BlastoiseVeteran/chunirpc-asset-db@main/game/{version}.png",
     "https://raw.githubusercontent.com/BlastoiseVeteran/chunirpc-asset-db/main/game/{version}.png",
 )
 
-# Game name used for the "Playing <name>" header. Only versions the DLL
-# supports have an entry; anything else keeps APP_NAME.
+# activity name per version; unknown versions keep APP_NAME
 GAME_NAMES = {
     "2.50": "CHUNITHM Mate",
     "2.47": "CHUNITHM X-VERSE-X",
 }
+VERSION_IMAGE_SIZES = {
+    "2.50": 0x1E9E000,
+    "2.47": 0x1E5E000,
+}
 
-# States reported by the DLL.
+
+def detect_install_version(base_dir=None):
+    """SizeOfImage of ../chusanApp.exe -> version, None if unknown."""
+    base_dir = base_dir or os.path.dirname(os.path.abspath(__file__))
+    exe = os.path.normpath(os.path.join(base_dir, "..", "chusanApp.exe"))
+    try:
+        with open(exe, "rb") as handle:
+            head = handle.read(0x400)
+        if head[:2] != b"MZ":
+            return None
+        pe = int.from_bytes(head[0x3C:0x40], "little")
+        if head[pe:pe + 4] != b"PE\0\0":
+            return None
+        opt = pe + 24
+        size = int.from_bytes(head[opt + 56:opt + 60], "little")
+        for name, expected in VERSION_IMAGE_SIZES.items():
+            if size == expected:
+                return name
+    except Exception:
+        pass
+    return None
+
 STATE_IDLE = "IDLE"
 STATE_BROWSING = "BROWSING_MENUS"
 STATE_PLAYING = "PLAYING_CHART"
@@ -73,13 +91,13 @@ DIFFICULTY_MAP = {
     3: "MASTER", 4: "ULTIMA", 5: "WORLD'S END"
 }
 
-# Id 0 is the default character; this is its name when the XML db has no entry.
-DEFAULT_CHARA_NAME = "\u30c1\u30e5\u30a6\u30cb\u30da\u30f3\u30ae\u30f3"  # ãƒãƒ¥ã‚¦ãƒ‹ãƒšãƒ³ã‚®ãƒ³
+# id 0 used when Chara.xml has no name
+DEFAULT_CHARA_NAME = "\u30c1\u30e5\u30a6\u30cb\u30da\u30f3\u30ae\u30f3"
 DISCORD_TEXT_LIMIT = 128
 
 
 def _clip(text, limit=DISCORD_TEXT_LIMIT):
-    """Discord rejects/truncates details, state and tooltips past 128 chars."""
+    """discord caps rpc text at 128."""
     if text is None:
         return None
     text = str(text)
@@ -87,10 +105,9 @@ def _clip(text, limit=DISCORD_TEXT_LIMIT):
 
 
 def asset_url_available(url):
-    """True when Discord will be able to fetch the image right now."""
     try:
         response = requests.head(url, timeout=10, allow_redirects=True)
-        if response.status_code == 405:  # HEAD not allowed
+        if response.status_code == 405:  # some cdns reject head
             response = requests.get(url, timeout=10, stream=True)
             response.close()
         return response.status_code == 200
@@ -99,7 +116,6 @@ def asset_url_available(url):
 
 
 def first_asset_url(templates, **values):
-    """First template that resolves to an existing file, or None."""
     for template in templates:
         url = template.format(**values)
         if asset_url_available(url):
@@ -108,20 +124,14 @@ def first_asset_url(templates, **values):
 
 
 def load_asset_ids(base_url):
-    """Returns (ids, reachable).
-
-    `ids` is the set of hosted ids, or None when there is no manifest (in which
-    case every id is assumed to exist). `reachable` is False when the host could
-    not be contacted at all, which lets the caller use the Discord application
-    assets instead of dead URLs while GitHub/CDN is down.
-    """
+    """(ids, reachable); ids=None means no manifest."""
     if not base_url or "{id}" not in base_url:
         return None, True
     try:
         manifest_url = base_url.rsplit("/", 1)[0] + "/manifest.json"
         response = requests.get(manifest_url, timeout=10)
         if response.status_code != 200:
-            return None, True  # host answered, just no manifest
+            return None, True  # host up, no manifest
         payload = response.json()
         if not isinstance(payload, dict):
             return None, True
@@ -130,7 +140,7 @@ def load_asset_ids(base_url):
         return None, False
 
 def _first_bool(config, *options, default=False):
-    """First option that exists wins; keeps old config keys working."""
+    """first existing option; keeps old config keys working."""
     for section, option in options:
         if config.has_option(section, option):
             return config.getboolean(section, option)
@@ -138,17 +148,10 @@ def _first_bool(config, *options, default=False):
 
 
 def _split_path_list(raw):
-    """Split a config directory list into normalised paths.
-
-    Commas, semicolons and newlines separate entries (Windows PATH style).
-    Entries may be quoted, so spaces and separators inside them are kept, and
-    both `"C:\\dir"` and `'C:\\dir'` work. Relative, absolute, `~` and
-    `%VAR%` paths are all accepted.
-    """
+    """comma/semicolon/newline list; quotes keep spaces."""
     if not raw:
         return []
 
-    # Split on separators that are not inside quotes.
     entries = []
     buffer = []
     quote = None
@@ -173,7 +176,6 @@ def _split_path_list(raw):
         if not entry:
             continue
 
-        # `"C:\a b" "D:\c"` on one line: split the quoted tokens apart.
         tokens = [entry]
         if '"' in entry or "'" in entry:
             tokens = []
@@ -206,7 +208,6 @@ def _split_path_list(raw):
             token = os.path.expandvars(os.path.expanduser(token))
             paths.append(os.path.normpath(token))
 
-    # Drop duplicates (case-insensitive on Windows) but keep the order.
     unique = []
     seen = set()
     for path in paths:
@@ -218,17 +219,18 @@ def _split_path_list(raw):
 
 
 DEFAULT_CONFIG = """[config]
-; The CHUNITHM version. Selects the memory-chain table in chunirpc_hook.dll.
+; The SDHD version. Selects the memory-chain table in chunirpc_hook.dll.
+; Overrides auto-detection in cases where it's not confident.
 ; Valid options: 2.50, 2.47
-version=2.50
+version=
 
 ; Inject chunirpc_hook.dll into chusanApp.exe automatically when the game is
 ; running but the pipe is not. Requires chunirpc_inject.exe.
 ; Default: true
 auto_inject=true
 
-; Comma-, semicolon- or newline-separated list of directories to search for
-; .xml/Option files. Quotes are allowed for paths with spaces.
+; List of directories to search for .xml/Option files. Quotes are allowed
+; for paths with spaces. Comma/semicolon/newline separations are all allowed.
 ; Default: ../../data/A000/, ../option
 xml_dirs=../../data/A000/, ../option
 
@@ -292,8 +294,7 @@ def load_config():
     
     if not os.path.exists(config_path):
         try:
-            # Ship configexample.ini next to the script: copying it keeps the
-            # template and the generated config in sync.
+            # configexample.ini is the template; keep both in sync
             template_path = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                                          "configexample.ini")
             if os.path.exists(template_path):
@@ -331,27 +332,21 @@ def load_config():
         "debug_window": config.getboolean("debug", "debug_window", fallback=False),
         "debug_windowsec": config.getint("debug", "debug_windowsec", fallback=2000),
         "debug_windowlog": config.getboolean("debug", "debug_windowlog", fallback=False),
-        # The character replaces the penguin on the small image (tooltips are
-        # untouched). Older configs used debug_charshow for both the image and
-        # the tooltips, so it is honoured for the image too.
+        # legacy debug_charshow drove image+tooltips; still honored
         "charshow": _first_bool(config,
                                 ("config", "charshow"),
                                 ("config", "showchar"),
                                 ("debug", "debug_charshow"),
                                 ("debug", "charshow"),
                                 default=True),
-        # Character name in the small tooltip and name+rating on the big image.
-        # Older configs called this debug_charshow.
+        # old name: debug_charshow
         "debug_charname": _first_bool(config,
                                       ("debug", "debug_charname"),
                                       ("debug", "debug_charshow"),
                                       default=False)
     }
 
-# --- DATABASE FETCHERS ---
-# The first URL is the dataset the arcade-songs site itself loads; it is
-# generated from the complete upstream database (including collab/delisted
-# songs). The GitHub mirror is used if the CDN cannot be reached.
+# arcade-songs' own dataset first; github mirror only if the cdn fails
 ZETARAKU_DATABASE_URLS = (
     "https://dp4p6x0xfi5o9.cloudfront.net/chunithm/data.json",
     "https://raw.githubusercontent.com/BlastoiseVeteran/arcade-songs-fetch/master/data/chunithm/data.json",
@@ -387,9 +382,7 @@ def load_zetaraku_database():
                 return
 
             url = f"https://dp4p6x0xfi5o9.cloudfront.net/chunithm/img/cover/{image_name}"
-            # `songId` is the display key - "(WE) Title" for WORLD'S END - while
-            # the game's Music.xml only has the plain title, so index every
-            # variant we can derive.
+            # Music.xml only has the plain title, so index WE variants too
             keys = {song.get("songId"), song.get("title")}
             for key in list(keys):
                 if key and key.startswith("(WE) "):
@@ -399,8 +392,7 @@ def load_zetaraku_database():
                     zeta_db[key] = url
 
         songs = data.get("songs", [])
-        # Standard charts first so a WORLD'S END arrangement of the same title
-        # does not replace the normal jacket.
+        # std first; a WE arrangement must not replace the normal jacket
         for song in songs:
             if not str(song.get("songId", "")).startswith("(WE) "):
                 index_song(song, True)
@@ -437,8 +429,7 @@ def load_song_database(directories):
                                 song_id = int(name_elem.find("id").text)
                                 title = name_elem.find("str").text or "Unknown Track"
                                 artist = artist_elem.find("str").text if artist_elem is not None else "Unknown Artist"
-                                # WORLD'S END type kanji (【両】, 【狂】, ...). The
-                                # std entry carries id -1 / "Invalid" when unused.
+                                # WE type kanji; std entries use id -1 / "Invalid"
                                 we_tag = ""
                                 we_tag_elem = root.find("worldsEndTagName")
                                 if we_tag_elem is not None:
@@ -466,7 +457,7 @@ def load_song_database(directories):
 
                                                 level_text = (level_elem.text or "").strip() if level_elem is not None else ""
                                                 if level_text and not level_text.isdigit():
-                                                    # WORLD'S END shows text like "ï¼Ÿ" or kanji.
+                                                    # WE levels are text, not numbers
                                                     levels[d_id] = level_text
                                                 elif level_text.isdigit() and int(level_text) > 0:
                                                     lvl = level_text
@@ -514,14 +505,8 @@ def load_chara_database(directories):
     print(f"[+] Loaded {count} local XML characters into the database.")
     return chara_db
 
-# --- DLL INJECTION ---
 class DllInjector:
-    """Injects chunirpc_hook.dll with the bundled x86 injector.
-
-    The game can be started any way you like (shortcut, launch.bat, frontend):
-    as soon as the pipe is missing and chusanApp.exe exists, this runs
-    chunirpc_inject.exe, which is a no-op if the DLL is already loaded.
-    """
+    """runs the bundled injector when the pipe is missing."""
 
     ALREADY_LOADED = 2
     NOT_RUNNING = 3
@@ -542,7 +527,6 @@ class DllInjector:
             self.missing = True
 
     def poll(self):
-        """Called from the main loop while the pipe is disconnected."""
         if not self.enabled:
             return
 
@@ -569,7 +553,7 @@ class DllInjector:
         if code == 0:
             print(f"[+] {output or 'Injected ' + HOOK_DLL_NAME}")
         elif code in (self.ALREADY_LOADED, self.BOOTING):
-            pass  # already loaded, or the game is still booting - just retry
+            pass  # already loaded or still booting
         elif code == self.NOT_RUNNING:
             if self._last_code != self.NOT_RUNNING:
                 print(f"[*] {PROCESS_NAME} is not running yet - will inject as soon as it starts.")
@@ -578,15 +562,8 @@ class DllInjector:
                 print(f"[!] Auto-inject failed ({code}): {output or 'no output'}")
         self._last_code = code
 
-# --- STATE PIPE CLIENT ---
 class GameStatePipe:
-    """Reads newline-delimited JSON snapshots pushed by chunirpc_hook.dll.
-
-    The DLL owns the pipe server, so this side simply connects, consumes the
-    stream, and reconnects whenever the game (and therefore the pipe) goes
-    away. `latest()` returns None while disconnected or when the stream goes
-    stale, which the RPC loop treats as "game closed".
-    """
+    """reads the dll\'s newline json and reconnects on its own."""
 
     def __init__(self, pipe_name=PIPE_NAME, reconnect_delay=2.0, stale_after=15.0):
         self.pipe_name = pipe_name
@@ -612,7 +589,6 @@ class GameStatePipe:
             return self._connected and (time.monotonic() - self._last_rx) <= self.stale_after
 
     def latest(self):
-        """Newest snapshot dict, or None when disconnected/stale."""
         with self._lock:
             if not self._connected:
                 return None
@@ -624,8 +600,6 @@ class GameStatePipe:
         while not self._stop.is_set():
             connected_now = False
             try:
-                # Named pipes are opened like files; blocking reads are fine in
-                # this dedicated thread.
                 with open(self.pipe_name, "rb", buffering=0) as pipe:
                     connected_now = True
                     self._mark_connected()
@@ -634,7 +608,7 @@ class GameStatePipe:
                     while not self._stop.is_set():
                         raw = pipe.readline()
                         if not raw:
-                            break  # server closed the pipe
+                            break
                         self._handle_line(raw)
             except (FileNotFoundError, OSError):
                 pass
@@ -671,7 +645,6 @@ class GameStatePipe:
         with self._lock:
             return self._connected
 
-# --- HELPERS ---
 def _as_int(value, default=0):
     try:
         return int(value)
@@ -690,16 +663,10 @@ def build_profile_buttons(config):
     if service == "aquadx":
         return [{"label": "AquaDX Profile", "url": f"https://aquadx.net/u/{profile_id}"}]
 
-    # Generic fallback for other services
     return [{"label": f"{service.capitalize()} Profile", "url": f"https://{service}.net/u/{profile_id}"}]
 
-# --- SINGLE INSTANCE ---
 def acquire_single_instance():
-    """Keeps a second launcher from fighting over Discord presence.
-
-    Returns a handle on success, False when another ChuniRPC main process is
-    already running, and None when the guard could not be created.
-    """
+    """handle, False if already running, None if unavailable."""
     try:
         import ctypes
         from ctypes import wintypes
@@ -718,9 +685,7 @@ def acquire_single_instance():
     except Exception:
         return None
 
-# --- DEBUG STUFF ---
 def _process_alive(pid):
-    """True while a process with this PID still exists (Windows)."""
     try:
         import ctypes
 
@@ -747,7 +712,7 @@ def _stop_process(proc):
         pass
 
 def run_debug_window(parent_pid=None):
-    # 5 = Purple/Magenta Background, F = Bright White Text
+    # 5f: purple bg, white text
     os.system('color 5F')
     
     config = configparser.ConfigParser()
@@ -755,17 +720,14 @@ def run_debug_window(parent_pid=None):
     sleep_sec = config.getint("debug", "debug_windowsec", fallback=2000) / 1000.0
     debug_windowlog = config.getboolean("debug", "debug_windowlog", fallback=False)
     
-    # Set title, omitting "Overwrite Mode" entirely
     base_title = "ChuniRPC Debug (Logging Mode)" if debug_windowlog else "ChuniRPC Debug"
     os.system(f'title {base_title}')
     
     paused = False
     while True:
-        # Close with the main client: if its process is gone, this window is useless.
         if parent_pid is not None and not _process_alive(parent_pid):
             break
 
-        # Check for Enter key to pause/unpause
         if msvcrt.kbhit():
             key = msvcrt.getch()
             if key in (b'\r', b'\n'):
@@ -777,7 +739,6 @@ def run_debug_window(parent_pid=None):
                 with open("debug_state.json", "r", encoding="utf-8") as f:
                     data = json.load(f)
                 
-                # Clear the screen if logging mode is disabled
                 if not debug_windowlog:
                     os.system('cls')
                     
@@ -797,9 +758,7 @@ def run_debug_window(parent_pid=None):
         
         time.sleep(sleep_sec)
 
-# --- MAIN RPC CLIENT ---
 def main():
-    # Intercept debug window process spawn
     if len(sys.argv) > 1 and sys.argv[1] == "--debug":
         parent_pid = None
         if len(sys.argv) > 2 and sys.argv[2].isdigit():
@@ -807,21 +766,19 @@ def main():
         run_debug_window(parent_pid)
         return
 
-    # Only one main instance: a second copy would fight over Discord presence.
     instance_guard = acquire_single_instance()
     if instance_guard is False:
         print("[!] ChuniRPC is already running in another window.")
         time.sleep(2)
         return
 
-    # 1 = Dark Blue Background, E = Light Yellow Text
+    # 1e: dark blue bg, yellow text
     os.system('color 1E')
     os.system('title ChuniRPC Main Log')
 
     config = load_config()
     zeta_db = load_zetaraku_database()
     
-    # Spawn the separate debug window if enabled in config
     if config.get("debug_window", False):
         print("[*] Launching Debug Window...")
         debug_window = subprocess.Popen(
@@ -829,7 +786,6 @@ def main():
             creationflags=subprocess.CREATE_NEW_CONSOLE)
         atexit.register(_stop_process, debug_window)
     
-    # Retrieve the XML directories from the config (with a fallback just in case)
     user_xml_dirs = config.get("xml_dirs") or _split_path_list("../../data/A000/, ../option")
     song_db = load_song_database(user_xml_dirs)
     chara_db = load_chara_database(user_xml_dirs)
@@ -859,12 +815,16 @@ def main():
         print("[!] Asset host unreachable - using the Discord application assets.")
 
     version = str(config.get("version") or "").strip()
+    detected_version = detect_install_version()
+    if detected_version:
+        if version not in VERSION_IMAGE_SIZES:
+            version = detected_version
+        elif VERSION_IMAGE_SIZES[version] != VERSION_IMAGE_SIZES[detected_version]:
+            print(f"[!] config version {version} does not match this install; using {detected_version}")
+            version = detected_version
     game_name = GAME_NAMES.get(version)
 
-    # Menus / no jacket: show the version artwork from the asset DB. A custom
-    # fallback_image_url always wins; if the artwork is not reachable (host
-    # down, file not uploaded yet) the "chunithm" application asset is used
-    # and retried once a minute below.
+    # custom fallback wins; else version art, then the app asset
     configured_fallback = str(config.get("fallback_image_url") or "")
     game_image_missing = False
     if configured_fallback:
@@ -912,8 +872,7 @@ def main():
     next_asset_check = 0.0
 
     while True:
-        # Discord restarts are common; rebuild the RPC socket instead of
-        # failing every update until the script is restarted.
+        # discord restarts; rebuild the socket
         if rpc is None and time.monotonic() >= next_discord_attempt:
             try:
                 candidate = Presence(client_id)
@@ -924,8 +883,7 @@ def main():
             except Exception:
                 next_discord_attempt = time.monotonic() + 5.0
 
-        # While the asset host is down, retry it once a minute so images come
-        # back on their own when GitHub/CDN recovers.
+        # retry images once a minute
         if (not chara_assets_ok or not jacket_assets_ok or game_image_missing) \
                 and time.monotonic() >= next_asset_check:
             next_asset_check = time.monotonic() + 60.0
@@ -942,7 +900,6 @@ def main():
 
         snapshot = bridge.latest()
 
-        # No DLL / game closed: drop the presence and go back to waiting.
         if snapshot is None:
             injector.poll()
             if was_connected:
@@ -966,7 +923,6 @@ def main():
         was_connected = True
 
         try:
-            # --- STATE FROM THE DLL ---
             state = str(snapshot.get("state") or STATE_IDLE).upper()
             if state not in (STATE_IDLE, STATE_BROWSING, STATE_PLAYING, STATE_RESULTS):
                 state = STATE_IDLE
@@ -977,11 +933,7 @@ def main():
             chara_id = _as_int(chara_raw)
             chara_known = chara_raw is not None
 
-            # The game destroys and rebuilds its UI objects when a chart starts,
-            # so the pointer chains read nothing right when PLAYING_CHART
-            # arrives - sometimes for the whole song. Carry the chart that was
-            # selected in the menus, but forget it once we are back to IDLE so
-            # the attract demo never inherits it.
+            # chart object is rebuilt on play; carry the menu pick until idle
             if state == STATE_IDLE and song_id <= 0:
                 last_chart = None
             elif song_id > 0:
@@ -989,35 +941,29 @@ def main():
             elif state in (STATE_PLAYING, STATE_RESULTS) and last_chart:
                 song_id, diff_id = last_chart
 
-            # A playing/results state without a song is meaningless - show menus.
             if state != STATE_IDLE and song_id <= 0:
                 state = STATE_IDLE
 
-            # IDLE is the title screen / card entry: never carry the previous
-            # account's name, rating or character into a new card.
+            # idle = card entry; don't leak prev player
             if state == STATE_IDLE:
                 last_name = None
                 last_rating = None
                 last_chara_id = None
 
-            # The profile object is rebuilt with the chart too; keep the last
-            # character through PLAYING/RESULTS (id 0 is the default penguin and
-            # is a legitimate value, so only >0 is latched).
+            # chara chain goes blank mid-chart; keep last id
             if chara_id > 0:
                 last_chara_id = chara_id
             elif state in (STATE_PLAYING, STATE_RESULTS) and last_chara_id:
                 chara_id = last_chara_id
                 chara_known = True
 
-            # Retrieve Player Name (config override still wins)
             read_name = str(snapshot.get("player_name") or "").strip()
             if config.get("custom_name_enabled", False):
-                # Hard limit of 16 characters applied here
                 player_name = str(config.get("custom_name", "Guest"))[:16]
             else:
                 player_name = read_name
 
-            # Keep the last real name/rating: they also vanish with the object.
+            # name/rating also vanish with object
             if player_name:
                 last_name = player_name
             elif last_name:
@@ -1025,13 +971,11 @@ def main():
             else:
                 player_name = "Guest"
 
-            # A card has been read when the game (or custom_name) gave a name.
-            # Until then there is no profile to show: no small image/tooltip.
+            # no card yet: leave small slot empty
             profile_known = bool(config.get("custom_name_enabled")) or bool(read_name) \
                 or bool(last_name)
 
-            # Rating arrives as a float (8.91); 0.00 is valid for a new account,
-            # and null means the game could not read a profile at all.
+            # 0.00 is a valid rating, null ACTUALLY means no rating
             rating = snapshot.get("rating")
             if isinstance(rating, (int, float)):
                 last_rating = float(rating)
@@ -1042,7 +986,6 @@ def main():
 
             tooltip_text = f"{player_name} [{player_rating}]"
 
-            # The elapsed timer starts the moment the DLL reports PLAYING_CHART.
             if state == STATE_PLAYING:
                 if last_state != STATE_PLAYING or song_start_time is None or timer_song_id != song_id:
                     song_start_time = int(time.time())
@@ -1051,8 +994,7 @@ def main():
                 song_start_time = None
                 timer_song_id = None
 
-            # --- DATABASE LOOKUPS ---
-            # id 0 is the default character (penguin), so it is a valid lookup.
+            # id 0 is the penguin, still a valid lookup
             chara_info = chara_db.get(chara_id)
             chara_name_rpc = chara_info["name"] if chara_info else "Unknown Character"
             chara_name_debug = chara_info["name"] if chara_info else None
@@ -1068,8 +1010,7 @@ def main():
             diff_name = DIFFICULTY_MAP.get(diff_id, "PLAYING")
             if song_info:
                 levels = song_info.get("levels", {})
-                # WORLD'S END shows the WE type kanji (worldsEndTagName), then
-                # any explicit level text, then a fullwidth question mark.
+                # WE has no numeric level; use the kanji tag
                 level_str = song_info.get("we_tag") if diff_id == 5 else None
                 if not level_str:
                     level_str = levels.get(diff_id)
@@ -1078,15 +1019,13 @@ def main():
             else:
                 level_str = "\uff1f" if diff_id == 5 else "?"
 
-            # 1) Zetaraku database (by title, world's-end keys included),
-            # 2) the hosted asset DB (by song id), 3) the "chunithm" asset.
+            # zetaraku by title, then hosted by id, then fallback art
             jacket_url = zeta_db.get(song_title) if song_title else None
             if not jacket_url and jacket_assets_ok and jacket_template and song_id > 0 and (
                     jacket_icon_ids is None or song_id in jacket_icon_ids):
                 jacket_url = jacket_template.replace("{id}", str(song_id))
             final_jacket_url = jacket_url if jacket_url else fallback_image
 
-            # --- DEBUG WINDOW STATE EXPORT ---
             if config.get("debug_window", False):
                 debug_data = {
                     "name": player_name,
@@ -1109,10 +1048,8 @@ def main():
                             f.write(serialized)
                     except Exception:
                         pass
-            # ---------------------------------
 
-            # The "Playing <name>" header carries the game version; the large
-            # image tooltip identifies the client instead of repeating it.
+            # header is the game; tooltip names the client
             tool_text = f"{APP_NAME} {APP_VERSION}"
 
             if config.get("debug_charname", False) and profile_known:
@@ -1124,19 +1061,12 @@ def main():
             if large_text:
                 rpc_kwargs["large_text"] = large_text
 
-            # No card/profile yet: leave the small image and tooltip empty
-            # instead of showing "Guest [0.00]" and the penguin.
             if profile_known:
-                # charshow only swaps the small image (character instead of the
-                # penguin); the tooltips are unaffected. debug_charname puts the
-                # character name on the small tooltip and moves name+rating to
-                # the big one.
+                # charshow swaps the image; debug_charname moves name+rating to the tooltip
                 chara_image_url = str(config.get("chara_images_url") or "")
                 chara_portrait = None
                 if config.get("charshow", True) and chara_known:
-                    # Portrait only when the id is hosted and the host is up;
-                    # otherwise the Discord "penguin" asset (also covers a game
-                    # update whose character has not been generated yet).
+                    # portrait only when hosted; else the penguin asset
                     hosted = (chara_icon_ids is None or chara_id in chara_icon_ids)
                     if chara_image_url and chara_assets_ok and hosted:
                         chara_portrait = chara_image_url.replace("{id}", str(chara_id))
@@ -1151,8 +1081,7 @@ def main():
             if profile_buttons:
                 rpc_kwargs["buttons"] = profile_buttons
 
-            # Only touch Discord when something actually changed. The portrait
-            # is part of the key because it changes when the asset host recovers.
+            # portrait is in the key because the host can recover
             key = (
                 state, song_id, diff_id, chara_known, chara_id, tooltip_text,
                 song_title, final_jacket_url, rpc_kwargs.get("small_image"),
@@ -1178,7 +1107,7 @@ def main():
                 print(f"[>] Playing: {song_title} - {song_artist} | {diff_name} [{level_str}] | {tooltip_text}")
                 details = f"Playing {song_title} - {song_artist}"
                 if len(details) > DISCORD_TEXT_LIMIT:
-                    # Too long: drop the artist, then clip the title if needed.
+                    # drop artist first, then clip the title
                     details = f"Playing {song_title}"
                 rpc_kwargs["details"] = _clip(details)
                 rpc_kwargs["state"] = f"{diff_name} [{level_str}]"
@@ -1193,7 +1122,6 @@ def main():
                 if jacket_url:
                     rpc_kwargs["large_image"] = jacket_url
 
-            # Discord caps every one of these at 128 characters.
             for field in ("details", "state", "large_text", "small_text"):
                 if field in rpc_kwargs:
                     rpc_kwargs[field] = _clip(rpc_kwargs[field])
