@@ -88,5 +88,9 @@ in Cheat Engine ended up getting the better of me. So, I took a break from devel
 for a few months and came back. I plan to support this for as long as I feasibly can.
 
 ## Disclaimer
+This project is not affiliated with or endorsed by SEGA.
 Full transparency, development of ChuniRPC was partially assisted by Gemini and DeepSeek.
 Human-written PRs are welcome and highly encouraged!
+
+## Licensing
+Distributed under the [GPLv3 license.](LICENSE)
