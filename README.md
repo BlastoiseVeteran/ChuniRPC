@@ -1,8 +1,7 @@
 # ChuniRPC
-![Static Badge](https://img.shields.io/badge/License-GPLv3-blue?style=flat)
+![License - GPLv3](https://img.shields.io/badge/License-GPLv3-blue?style=flat)
 
-
-A highly-customizable Discord Rich Presence client for CHUNITHM.
+A highly-customizable Discord Rich Presence client for CHUNITHM / chusan.
 
 <p>
 	<img src="img/001.png" height="207"/>
@@ -14,7 +13,6 @@ then `chunirpc.py` prettifies it with local+remote data and sends it off to
 Discord. **You do not need to modify your install whatsoever!**
 
 ## Supported versions
-
 - SDHD 2.50
 - SDHD 2.47
 
@@ -27,14 +25,16 @@ broken. If there's a specific version you'd like to see official support for, op
 up an issue with [REQUEST] at the beginning and let me know.
 
 ## Usage
-
 Extract this folder (ideally into your `bin` folder, i.e. `\bin\rpc\chunirpc.py`),
 and run `Start ChuniRPC.bat` once. On first boot, it will install dependencies if
 necessary, and generate `config.ini`. It searches for the chusanApp process to
 inject, so you can run it before or after the game is open.
 
-## Building
+## Known issues
+- Rating does not dynamically update anymore.
+- Guest Play profile does not reflect in tooltip anymore.
 
+## Building
 Requires VS 2019/2022 with C++ (and CMake if not in PATH).
 
 You can run `dll\build.bat` or build manually from `dll`:
@@ -48,7 +48,6 @@ The DLL and injector end up in `build\Release\`. Copy them next to
 `chunirpc.py`.
 
 ## Injection
-
 If the pipe is missing, `chunirpc.py` runs `chunirpc_inject.exe` every 2.5s
 until the DLL is loaded. While the game is booting the injector returns "still
 starting" and retries, so MinHook never suspends a thread inside the loader.
@@ -66,7 +65,6 @@ start "ChuniRPC Inject" /min chunirpc_inject.exe --wait=120 chusanApp.exe chunir
 ```
 
 ### Pipe protocol
-
 The DLL sends one JSON object per line:
 
 ```json
@@ -76,7 +74,7 @@ The DLL sends one JSON object per line:
 ```
 
 * Unknown values are always `null`, never `0`.
-* `rating` is already divided by 100 (`rating_raw` is the raw integer).
+* `rating` is already divided by 100 (`rating_raw` is just the raw integer).
 * A snapshot is pushed when any tracked value or the state changes, plus a
   heartbeat every 5 seconds, plus one immediately when a client connects.
 * `state_source` is `hooks` when the state machines resolved, otherwise
@@ -87,10 +85,14 @@ This was mostly started as a quick summer project, and scope creep + long nights
 in Cheat Engine ended up getting the better of me. So, I took a break from developing this
 for a few months and came back. I plan to support this for as long as I feasibly can.
 
-## Disclaimer
-This project is not affiliated with or endorsed by SEGA.
-Full transparency, development of ChuniRPC was partially assisted by Gemini and DeepSeek.
+## Disclaimers
+**This project is not affiliated with or endorsed by SEGA.**
+
+Development of ChuniRPC was partially assisted with DeepSeek.
 Human-written PRs are welcome and highly encouraged!
+
+## Credits
+Thank you to [Zetaraku's arcade-songs](https://github.com/zetaraku/arcade-songs) database for providing the main source of jacket art.
 
 ## Licensing
 Distributed under the [GPLv3 license.](LICENSE)
