@@ -1,18 +1,10 @@
-# runtime output / local settings
 *.ini
-config.BAK*
-configexample.ini
-debug_state.json
-chunirpc_hook.log
-chunirpc_hook.log.*
-chunirpc_hook.dll
-chunirpc_hook.dll.next
-chunirpc_inject.exe
-__pycache__/
+*.7z
+*.json
+*.log
 *.pyc
 *.lnk
-preview/
-penguin/
-
-# build output
+*.dll*
+chunirpc_inject.exe
+release/
 dll/build/
