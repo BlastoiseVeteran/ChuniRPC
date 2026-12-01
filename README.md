@@ -1,8 +1,7 @@
 # ChuniRPC
-![Static Badge](https://img.shields.io/badge/License-GPLv3-blue?style=flat)
+![License - GPLv3](https://img.shields.io/badge/License-GPLv3-blue?style=flat)
 
-
-A highly-customizable Discord Rich Presence client for CHUNITHM.
+A highly-customizable Discord Rich Presence client for CHUNITHM / chusan.
 
 <p>
 	<img src="img/001.png" height="207"/>
@@ -32,6 +31,10 @@ Extract this folder (ideally into your `bin` folder, i.e. `\bin\rpc\chunirpc.py`
 and run `Start ChuniRPC.bat` once. On first boot, it will install dependencies if
 necessary, and generate `config.ini`. It searches for the chusanApp process to
 inject, so you can run it before or after the game is open.
+
+## Known issues
+- Rating does not dynamically update anymore.
+- Guest Play profile does not reflect in tooltip anymore.
 
 ## Building
 
@@ -76,7 +79,7 @@ The DLL sends one JSON object per line:
 ```
 
 * Unknown values are always `null`, never `0`.
-* `rating` is already divided by 100 (`rating_raw` is the raw integer).
+* `rating` is already divided by 100 (`rating_raw` is just the raw integer).
 * A snapshot is pushed when any tracked value or the state changes, plus a
   heartbeat every 5 seconds, plus one immediately when a client connects.
 * `state_source` is `hooks` when the state machines resolved, otherwise
@@ -87,10 +90,14 @@ This was mostly started as a quick summer project, and scope creep + long nights
 in Cheat Engine ended up getting the better of me. So, I took a break from developing this
 for a few months and came back. I plan to support this for as long as I feasibly can.
 
-## Disclaimer
-This project is not affiliated with or endorsed by SEGA.
-Full transparency, development of ChuniRPC was partially assisted by Gemini and DeepSeek.
+## Disclaimers
+**This project is not affiliated with or endorsed by SEGA.**
+
+Development of ChuniRPC was partially assisted with DeepSeek.
 Human-written PRs are welcome and highly encouraged!
+
+## Credits
+Thank you to [Zetaraku's arcade-songs](https://github.com/zetaraku/arcade-songs) database for providing the main source of jacket art.
 
 ## Licensing
 Distributed under the [GPLv3 license.](LICENSE)
