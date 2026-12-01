@@ -294,17 +294,8 @@ def load_config():
     
     if not os.path.exists(config_path):
         try:
-            # configexample.ini is the template; keep both in sync
-            template_path = os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                                         "configexample.ini")
-            if os.path.exists(template_path):
-                with open(template_path, "r", encoding="utf-8") as src:
-                    default_text = src.read()
-            else:
-                default_text = DEFAULT_CONFIG
-
             with open(config_path, "w", encoding="utf-8") as f:
-                f.write(default_text)
+                f.write(DEFAULT_CONFIG)
             print("[*] Created default config.ini file.")
         except Exception as e:
             print(f"[!] Error creating config.ini: {e}")
