@@ -13,7 +13,6 @@ then `chunirpc.py` prettifies it with local+remote data and sends it off to
 Discord. **You do not need to modify your install whatsoever!**
 
 ## Supported versions
-
 - SDHD 2.50
 - SDHD 2.47
 
@@ -26,7 +25,6 @@ broken. If there's a specific version you'd like to see official support for, op
 up an issue with [REQUEST] at the beginning and let me know.
 
 ## Usage
-
 Extract this folder (ideally into your `bin` folder, i.e. `\bin\rpc\chunirpc.py`),
 and run `Start ChuniRPC.bat` once. On first boot, it will install dependencies if
 necessary, and generate `config.ini`. It searches for the chusanApp process to
@@ -37,7 +35,6 @@ inject, so you can run it before or after the game is open.
 - Guest Play profile does not reflect in tooltip anymore.
 
 ## Building
-
 Requires VS 2019/2022 with C++ (and CMake if not in PATH).
 
 You can run `dll\build.bat` or build manually from `dll`:
@@ -51,7 +48,6 @@ The DLL and injector end up in `build\Release\`. Copy them next to
 `chunirpc.py`.
 
 ## Injection
-
 If the pipe is missing, `chunirpc.py` runs `chunirpc_inject.exe` every 2.5s
 until the DLL is loaded. While the game is booting the injector returns "still
 starting" and retries, so MinHook never suspends a thread inside the loader.
@@ -69,7 +65,6 @@ start "ChuniRPC Inject" /min chunirpc_inject.exe --wait=120 chusanApp.exe chunir
 ```
 
 ### Pipe protocol
-
 The DLL sends one JSON object per line:
 
 ```json
