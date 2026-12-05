@@ -200,31 +200,71 @@ Snapshot Tracker::Sample() {
     }
 
     // Profile fields only exist once a card is in. The attract loop can point
-    // the chains at unrelated UI memory that decodes as garbage, so the name is
-    // the validity gate: no sane name means no profile, and rating/chara are
-    // not reported either.
+    // the chains at unrelated UI memory that decodes as garbage.
     //
     // AIME card entry is IDLE as well, but that is exactly when the profile
     // starts loading, so IDLE reads are allowed there and skipped during the
     // attract loop.
     const bool card_entry = hooks::CurrentGameMode() == sig::kGameModeEntry;
     if (snapshot.state != GameState::Idle || card_entry) {
+        // 2.47 keeps the live profile - including the guest default - in a
+        // player block under the rating singleton. The static login copy keeps
+        // the last card, so it cannot be used after a guest entry.
+        std::uintptr_t block = 0;
+        std::int32_t block_level = 0;
+        std::int32_t block_rating = 0;
+        std::int32_t block_chara = 0;
+        if (profile_.scan_player_block && profile_.rating.offsets.size() >= 2) {
+            const std::uint32_t index =
+                profile_.rating.offsets[profile_.rating.offsets.size() - 2];
+            std::vector<std::uint32_t> prefix(profile_.rating.offsets.begin(),
+                                              profile_.rating.offsets.end() - 2);
+            prefix.push_back(0);
+            const std::uintptr_t parent = mem::FollowChain(rating_slot_, prefix);
+            std::uint32_t candidate = 0;
+            if (parent != 0 && mem::ReadU32(parent + index, &candidate) &&
+                mem::IsPlausiblePointer(candidate) &&
+                mem::ReadI32(candidate + sig::kPlayerLevelOffset, &block_level) &&
+                block_level >= 1 && block_level <= 100 &&
+                mem::ReadI32(candidate + profile_.rating.offsets.back(), &block_rating) &&
+                block_rating >= 0 && block_rating <= 100000 &&
+                mem::ReadI32(candidate + sig::kPlayerCharaOffset, &block_chara) &&
+                block_chara >= 0 && block_chara <= 99999) {
+                block = candidate;
+            }
+        }
+
         const std::uintptr_t name = mem::FollowChain(name_slot_, profile_.name.offsets);
         if (name != 0) {
             snapshot.player_name = ReadPlayerName(name);
         }
-
-        if (!snapshot.player_name.empty()) {
-            const std::uintptr_t rating =
-                mem::FollowChain(rating_slot_, profile_.rating.offsets);
-            if (rating != 0) {
-                std::int32_t raw = 0;
-                if (mem::ReadI32(rating, &raw) && raw >= 0 && raw <= 1000000) {
-                    snapshot.rating_raw = raw;
-                    snapshot.has_rating = true;
+        if (block != 0) {
+            std::uint32_t name_ptr = 0;
+            if (mem::ReadU32(block + sig::kPlayerBlockNameOffset, &name_ptr) &&
+                mem::IsPlausiblePointer(name_ptr)) {
+                const std::string live_name = ReadPlayerName(name_ptr);
+                if (!live_name.empty()) {
+                    snapshot.player_name = live_name;
                 }
             }
+        }
 
+        // A valid live block wins: guest entries read as 0/0/0 while the login
+        // copy still holds the previous card's name and rating.
+        if (block != 0) {
+            snapshot.chara_id = block_chara;
+            latched_chara_ = block_chara;
+            snapshot.rating_raw = block_rating;
+            snapshot.has_rating = true;
+            if (!logged_player_block_) {
+                Log("[rate] player block level=%d rating=%d chara=%d", block_level, block_rating,
+                    block_chara);
+                logged_player_block_ = true;
+            }
+        } else if (!snapshot.player_name.empty()) {
+            // Login copy: the name is the validity gate. Card entry is often
+            // half-loaded, and reading a zero here latches it and makes the
+            // delta guard reject the real rating a moment later.
             const std::uintptr_t chara = mem::FollowChain(chara_slot_, profile_.chara.offsets);
             if (chara != 0) {
                 std::int32_t chara_id = 0;
@@ -234,6 +274,17 @@ Snapshot Tracker::Sample() {
                     if (chara_id > 0) {
                         latched_chara_ = chara_id;
                     }
+                }
+            }
+
+            const std::uintptr_t rating = mem::FollowChain(rating_slot_, profile_.rating.offsets);
+            if (rating != 0) {
+                std::int32_t raw = 0;
+                const bool sane = mem::ReadI32(rating, &raw) && raw >= 0 && raw <= 100000;
+                const int delta = raw - latched_rating_;
+                if (sane && (!has_latched_rating_ || (delta >= -500 && delta <= 500))) {
+                    snapshot.rating_raw = raw;
+                    snapshot.has_rating = true;
                 }
             }
         }
@@ -263,11 +314,76 @@ Snapshot Tracker::Sample() {
     }
 
     if (snapshot.has_rating) {
+        if (has_latched_rating_ && snapshot.rating_raw != latched_rating_) {
+            Log("[rate] %d -> %d", latched_rating_, snapshot.rating_raw);
+        }
         latched_rating_ = snapshot.rating_raw;
         has_latched_rating_ = true;
     } else if (has_latched_rating_) {
         snapshot.rating_raw = latched_rating_;
         snapshot.has_rating = true;
+    }
+
+    if (profile_.scan_player_block && snapshot.state != last_dump_state_) {
+        last_dump_state_ = snapshot.state;
+        std::uint32_t profile_ptr = 0;
+        std::uint32_t root_ptr = 0;
+        if (name_slot_ != 0) {
+            mem::ReadU32(name_slot_, &profile_ptr);
+        }
+        if (rating_slot_ != 0) {
+            mem::ReadU32(rating_slot_, &root_ptr);
+        }
+        Log("[dbg] state=%s mode=%d login=0x%X ratingroot=0x%X name='%s'", StateName(snapshot.state),
+            hooks::CurrentGameMode(), profile_ptr, root_ptr, snapshot.player_name.c_str());
+
+        std::vector<std::uint32_t> prefix(profile_.rating.offsets.begin(),
+                                          profile_.rating.offsets.end() - 2);
+        prefix.push_back(0);
+        const std::uintptr_t parent = mem::FollowChain(rating_slot_, prefix);
+        if (parent != 0) {
+            const std::uint32_t index = profile_.rating.offsets[profile_.rating.offsets.size() - 2];
+            std::uint32_t live = 0;
+            if (mem::ReadU32(parent + index, &live) && mem::IsPlausiblePointer(live)) {
+                std::uint32_t name_ptr = 0;
+                std::int32_t level = 0;
+                std::int32_t rating = 0;
+                std::int32_t chara = 0;
+                mem::ReadU32(live + sig::kPlayerBlockNameOffset, &name_ptr);
+                mem::ReadI32(live + sig::kPlayerLevelOffset, &level);
+                mem::ReadI32(live + profile_.rating.offsets.back(), &rating);
+                mem::ReadI32(live + sig::kPlayerCharaOffset, &chara);
+                Log("[dbg] live +0x%X 0x%X level=%d rating=%d chara=%d name='%s'", index, live,
+                    level, rating, chara,
+                    mem::IsPlausiblePointer(name_ptr) ? ReadPlayerName(name_ptr).c_str() : "");
+            }
+            for (std::uint32_t offset = sig::kPlayerBlockStart;
+                 offset <= sig::kPlayerBlockEnd; offset += 4) {
+                std::uint32_t block = 0;
+                if (!mem::ReadU32(parent + offset, &block) ||
+                    !mem::IsPlausiblePointer(block)) {
+                    continue;
+                }
+                std::int32_t level = 0;
+                std::int32_t rating = 0;
+                std::int32_t chara = 0;
+                if (!mem::ReadI32(block + sig::kPlayerLevelOffset, &level) ||
+                    !mem::ReadI32(block + profile_.rating.offsets.back(), &rating) ||
+                    !mem::ReadI32(block + sig::kPlayerCharaOffset, &chara)) {
+                    continue;
+                }
+                if (level < 0 || level > 100 || rating < 0 || rating > 100000) {
+                    continue;
+                }
+                if (level == 0 && chara == 0) {
+                    continue;
+                }
+                if (offset != index) {
+                    Log("[dbg] block +0x%X 0x%X level=%d rating=%d chara=%d", offset, block, level,
+                        rating, chara);
+                }
+            }
+        }
     }
 
     // The chart/profile object is rebuilt when a chart starts and the chara

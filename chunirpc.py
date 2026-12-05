@@ -6,6 +6,7 @@ import sys
 import time
 import json
 import atexit
+import re
 import threading
 import requests
 import subprocess
@@ -45,9 +46,14 @@ DEFAULT_CHARA_IMAGES_URL = (
 
 # jsdelivr caches new files; raw github doesn't
 GAME_IMAGE_URLS = (
-    "https://cdn.jsdelivr.net/gh/BlastoiseVeteran/chunirpc-asset-db@main/game/{version}.png",
-    "https://raw.githubusercontent.com/BlastoiseVeteran/chunirpc-asset-db/main/game/{version}.png",
+    "https://cdn.jsdelivr.net/gh/BlastoiseVeteran/chunirpc-asset-db@main/game/{name}.png",
+    "https://raw.githubusercontent.com/BlastoiseVeteran/chunirpc-asset-db/main/game/{name}.png",
 )
+# filenames in the asset repo's game/ folder
+GAME_IMAGE_NAMES = {
+    "2.50": "Mate",
+    "2.47": "X-VERSE-X",
+}
 
 # activity name per version; unknown versions keep APP_NAME
 GAME_NAMES = {
@@ -267,9 +273,14 @@ charshow=true
 ; or link to a static image.
 ;chara_images_url=https://example.com/char/{id}.png
 
+; Uncomment this to override the fallback art (menus / missing jackets).
+; Accepts a URL or a Discord application asset key.
+;fallback_image_url=
+
 [debug]
 ; Set state field to show what song you're hovering over in the menus,
 ; as well as change the big image key to the jacket.
+; Default: false
 debug_menu_song=false
 
 ; Enable debug window. Shows what info is being read by ChuniRPC every
@@ -285,8 +296,130 @@ debug_windowlog=false
 
 ; Set small image tooltip to show your current character's name.
 ; The big image tooltip shows your name+rating instead.
+; Default: false
 debug_charname=false
 """
+
+
+# Older configs used these keys. On sync their value is copied to the current
+# key (first entry) before the old line is dropped.
+CONFIG_KEY_ALIASES = {
+    ("config", "charshow"): (
+        ("config", "charshow"),
+        ("config", "showchar"),
+        ("debug", "debug_charshow"),
+        ("debug", "charshow"),
+    ),
+    ("debug", "debug_charname"): (
+        ("debug", "debug_charname"),
+        ("debug", "debug_charshow"),
+    ),
+}
+
+_CONFIG_SECTION_RE = re.compile(r"^\s*\[([^\]]+)\]\s*$")
+_CONFIG_KEY_RE = re.compile(r"^\s*([A-Za-z0-9_]+)\s*=\s*(.*?)\s*$")
+_CONFIG_COMMENTED_KEY_RE = re.compile(r"^\s*;\s*([A-Za-z0-9_]+)\s*=\s*(.*?)\s*$")
+
+
+def _config_items(template):
+    """splits the default config into sections, keys and verbatim lines"""
+    items = []
+    section = None
+    for line in template.splitlines():
+        match = _CONFIG_SECTION_RE.match(line)
+        if match:
+            section = match.group(1).strip().lower()
+            items.append(("section", section, None, None))
+            continue
+
+        if line.lstrip().startswith(";"):
+            match = _CONFIG_COMMENTED_KEY_RE.match(line)
+            if match:
+                items.append(("optional", section, match.group(1).lower(), match.group(2)))
+            else:
+                items.append(("raw", None, None, line))
+            continue
+
+        if not line.strip():
+            items.append(("raw", None, None, line))
+            continue
+
+        match = _CONFIG_KEY_RE.match(line)
+        if match and section is not None:
+            items.append(("key", section, match.group(1).lower(), match.group(2)))
+        else:
+            items.append(("raw", None, None, line))
+    return items
+
+
+def _read_config_values(path):
+    parser = configparser.ConfigParser(interpolation=None, strict=False)
+    with open(path, "r", encoding="utf-8") as handle:
+        parser.read_file(handle)
+
+    values = {}
+    for section in parser.sections():
+        for key, value in parser._sections.get(section, {}).items():
+            if key != "__name__":
+                values[(section.lower(), key.lower())] = value
+    return values
+
+
+def _pick_config_value(section, key, default, values):
+    for source in CONFIG_KEY_ALIASES.get((section, key), ((section, key),)):
+        if source in values:
+            return values[source]
+    return default
+
+
+def sync_config(path="config.ini", template=DEFAULT_CONFIG):
+    """rewrites config.ini from the template, keeping known values"""
+    with open(path, "r", encoding="utf-8") as handle:
+        old_text = handle.read()
+
+    values = _read_config_values(path)
+    items = _config_items(template)
+
+    lines = []
+    added = []
+    for kind, section, key, value in items:
+        if kind == "section":
+            lines.append(f"[{section}]")
+        elif kind == "raw":
+            lines.append(value)
+        elif kind == "key":
+            aliases = CONFIG_KEY_ALIASES.get((section, key), ((section, key),))
+            if (section, key) not in values and not any(source in values for source in aliases):
+                added.append(key)
+            lines.append(f"{key}={_pick_config_value(section, key, value, values)}")
+        elif kind == "optional":
+            if (section, key) in values:
+                lines.append(f"{key}={values[(section, key)]}")
+            else:
+                # keep the commented-out line and its default
+                lines.append(f";{key}={value}")
+
+    template_keys = {(section, key) for kind, section, key, _ in items
+                     if kind in ("key", "optional")}
+    alias_keys = {source for sources in CONFIG_KEY_ALIASES.values() for source in sources}
+    removed = sorted(f"{section}.{key}" for section, key in values
+                     if (section, key) not in template_keys and (section, key) not in alias_keys)
+
+    new_text = "\n".join(lines).rstrip("\n") + "\n"
+    if new_text == old_text:
+        return False
+
+    with open(path, "w", encoding="utf-8", newline="\n") as handle:
+        handle.write(new_text)
+
+    notes = []
+    if added:
+        notes.append("added: " + ", ".join(dict.fromkeys(added)))
+    if removed:
+        notes.append("removed: " + ", ".join(removed))
+    suffix = " (" + "; ".join(notes) + ")" if notes else ""
+    print(f"[*] Updated config.ini{suffix}")
+    return True
 
 
 def load_config():
@@ -294,11 +427,16 @@ def load_config():
     
     if not os.path.exists(config_path):
         try:
-            with open(config_path, "w", encoding="utf-8") as f:
+            with open(config_path, "w", encoding="utf-8", newline="\n") as f:
                 f.write(DEFAULT_CONFIG)
             print("[*] Created default config.ini file.")
         except Exception as e:
             print(f"[!] Error creating config.ini: {e}")
+    else:
+        try:
+            sync_config(config_path)
+        except Exception as e:
+            print(f"[!] Could not update config.ini: {e}")
 
     config = configparser.ConfigParser(interpolation=None)
     config.read(config_path, encoding="utf-8")
@@ -814,6 +952,7 @@ def main():
             print(f"[!] config version {version} does not match this install; using {detected_version}")
             version = detected_version
     game_name = GAME_NAMES.get(version)
+    game_image_name = GAME_IMAGE_NAMES.get(version)
 
     # custom fallback wins; else version art, then the app asset
     configured_fallback = str(config.get("fallback_image_url") or "")
@@ -821,7 +960,7 @@ def main():
     if configured_fallback:
         fallback_image = configured_fallback
     else:
-        game_image = first_asset_url(GAME_IMAGE_URLS, version=version) if game_name else None
+        game_image = first_asset_url(GAME_IMAGE_URLS, name=game_image_name) if game_image_name else None
         if game_image:
             fallback_image = game_image
         else:
@@ -883,7 +1022,7 @@ def main():
             if chara_assets_ok and jacket_assets_ok:
                 print("[+] Asset host reachable again.")
             if game_image_missing:
-                game_image = first_asset_url(GAME_IMAGE_URLS, version=version)
+                game_image = first_asset_url(GAME_IMAGE_URLS, name=game_image_name)
                 if game_image:
                     fallback_image = game_image
                     game_image_missing = False
@@ -941,14 +1080,13 @@ def main():
                 last_rating = None
                 last_chara_id = None
 
-            # chara chain goes blank mid-chart; keep last id
-            if chara_id > 0:
-                last_chara_id = chara_id
-            elif state in (STATE_PLAYING, STATE_RESULTS) and last_chara_id:
-                chara_id = last_chara_id
-                chara_known = True
-
             read_name = str(snapshot.get("player_name") or "").strip()
+            # a different name means a new session: drop the previous card's
+            # chara/rating instead of carrying them into a guest (or back)
+            if read_name and read_name != last_name:
+                last_rating = None
+                last_chara_id = None
+
             if config.get("custom_name_enabled", False):
                 player_name = str(config.get("custom_name", "Guest"))[:16]
             else:
@@ -961,6 +1099,13 @@ def main():
                 player_name = last_name
             else:
                 player_name = "Guest"
+
+            # chara chain goes blank mid-chart; keep last id
+            if chara_id > 0:
+                last_chara_id = chara_id
+            elif state in (STATE_PLAYING, STATE_RESULTS) and last_chara_id:
+                chara_id = last_chara_id
+                chara_known = True
 
             # no card yet: leave small slot empty
             profile_known = bool(config.get("custom_name_enabled")) or bool(read_name) \

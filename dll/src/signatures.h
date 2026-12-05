@@ -40,11 +40,20 @@ struct Profile {
     FieldSignature name;       // char* to a NUL-terminated name
     FieldSignature rating;     // int, scaled by 100
     FieldSignature chara;      // int character id (0 = default penguin)
+    bool scan_player_block = false;  // rating lives in the player block array
 };
 
 inline constexpr std::uint32_t kSongIdOffset = 0x00;
 inline constexpr std::uint32_t kDiffIdOffset = 0x04;
 inline constexpr std::size_t kPlayerNameBytes = 32;
+
+// 2.47+ player block array: the live profile block (level, rating, character)
+// sits somewhere in this range off the rating singleton's parent.
+inline constexpr std::uint32_t kPlayerBlockStart = 0x180;
+inline constexpr std::uint32_t kPlayerBlockEnd = 0x400;
+inline constexpr std::uint32_t kPlayerLevelOffset = 0x1A0;
+inline constexpr std::uint32_t kPlayerCharaOffset = 0x1B8;
+inline constexpr std::uint32_t kPlayerBlockNameOffset = 0x184;  // char* to the live name
 
 // `if (g == 0) g = new(...)` singleton that creates the chart/profile root.
 //   CMP dword ptr [g],0 ; JNZ ... ; PUSH <size> ; CALL ... ; ADD ESP,4 ;
@@ -64,20 +73,22 @@ inline const Profile kProfileSDHD250{
     {"player_name", kChartPattern, 0x018A0B80u, {0x3C, 0x04, 0x224, 0x184, 0x00}, 2},
     {"rating", kRatingPattern, 0x018B96D4u, {0x90, 0x1C, 0x04, 0x224, 0x1A8}, 2},
     {"chara_id", kChartPattern, 0x018A0B80u, {0x3C, 0x04, 0x224, 0x1B8}, 2},
+    false,
 };
 
 // --- SDHD 2.47 (CHUNITHM X-VERSE-X) --------------------------------------
-// Chart chain verified live (song select resolves). The profile is a static
-// pointer at 0x01C74D44 (in .data) with the name pointer at +0x128 and the
-// rating at +0x1A8 (verified live: ＡＮＡＫＩＮ♪ / 977). The character id sits in
-// the chart object at +0x1E0 (verified live: モコ = 21520, song 2184 next to it).
+// Name still comes from the static profile pointer (0x01C74D44, +0x128).
+// The rating is NOT on that copy: it's the live player block under the rating
+// singleton (0x01C78E6C), same shape as 2.50 but index +0x21C instead of
+// +0x224. Level sits at +0x1A0, rating at +0x1A8, character at +0x1B8.
 inline const Profile kProfileSDHD247{
     "SDHD2.47",
     0x1E5E000u,
     {"chart", kChartPattern, 0x0186037Cu, {0x3C, 0x04, 0x1AC, 0x1D8}, 2},
     {"player_name", nullptr, 0x01874D44u, {0x128, 0x00}, -1},
-    {"rating", nullptr, 0x01874D44u, {0x1A8}, -1},
+    {"rating", kRatingPattern, 0x01878E6Cu, {0x90, 0x1C, 0x04, 0x21C, 0x1A8}, 2},
     {"chara_id", kChartPattern, 0x0186037Cu, {0x3C, 0x04, 0x1AC, 0x1E0}, 2},
+    true,
 };
 
 // Combo is only telemetry now and the 2.50 slot is invalid; kept disabled.

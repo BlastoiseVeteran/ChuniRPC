@@ -47,6 +47,8 @@ private:
     bool has_latched_rating_ = false;
     std::int32_t latched_chara_ = 0;
     std::string latched_name_;
+    bool logged_player_block_ = false;
+    GameState last_dump_state_ = GameState::Unknown;
 
     bool logged_chart_ = false;
     bool logged_name_ = false;

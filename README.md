@@ -30,9 +30,8 @@ and run `Start ChuniRPC.bat` once. On first boot, it will install dependencies i
 necessary, and generate `config.ini`. It searches for the chusanApp process to
 inject, so you can run it before or after the game is open.
 
-## Known issues
-- Rating does not dynamically update anymore.
-- Guest Play profile does not reflect in tooltip anymore.
+`config.ini` is upgraded automatically on startup. Existing values are kept, new
+settings get their defaults, and settings that no longer exist are dropped.
 
 ## Building
 Requires VS 2019/2022 with C++ (and CMake if not in PATH).
