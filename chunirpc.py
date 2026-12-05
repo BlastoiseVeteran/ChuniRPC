@@ -1,5 +1,5 @@
 # ChuniRPC by BlastoiseVeteran
-# 0.1.0, released 2026-11-30
+# 0.1.1, released 2026-12-05
 
 import os
 import sys
