@@ -1,5 +1,5 @@
 # ChuniRPC by BlastoiseVeteran
-# 0.1.1, released 2026-12-05
+# 0.2.0, released 2026-12-14
 
 import os
 import sys
@@ -7,13 +7,26 @@ import time
 import json
 import atexit
 import re
+import builtins
 import threading
 import requests
 import subprocess
 import configparser
 import msvcrt
 import xml.etree.ElementTree as ET
+from concurrent.futures import ThreadPoolExecutor
 from pypresence import Presence
+
+# startup work runs in threads; keep each log line intact
+_print_lock = threading.Lock()
+
+
+def _print(*args, **kwargs):
+    with _print_lock:
+        builtins.print(*args, **kwargs)
+
+
+print = _print
 
 # cp1252 consoles choke on japanese, never let that kill the loop
 for _stream in (sys.stdout, sys.stderr):
@@ -49,25 +62,44 @@ GAME_IMAGE_URLS = (
     "https://cdn.jsdelivr.net/gh/BlastoiseVeteran/chunirpc-asset-db@main/game/{name}.png",
     "https://raw.githubusercontent.com/BlastoiseVeteran/chunirpc-asset-db/main/game/{name}.png",
 )
-# filenames in the asset repo's game/ folder
+# canonical game keys; the numeric releases are aliases
 GAME_IMAGE_NAMES = {
-    "2.50": "Mate",
-    "2.47": "X-VERSE-X",
+    "Mate": "Mate",
+    "X-VERSE-X": "X-VERSE-X",
 }
 
-# activity name per version; unknown versions keep APP_NAME
+# activity name per game; unknown versions keep APP_NAME
 GAME_NAMES = {
-    "2.50": "CHUNITHM Mate",
-    "2.47": "CHUNITHM X-VERSE-X",
+    "Mate": "CHUNITHM Mate",
+    "X-VERSE-X": "CHUNITHM X-VERSE-X",
 }
 VERSION_IMAGE_SIZES = {
-    "2.50": 0x1E9E000,
-    "2.47": 0x1E5E000,
+    "Mate": 0x1E9E000,
+    "X-VERSE-X": 0x1E5E000,
 }
+# accepted config values; 2.51 is an ICF-only bump with the same exe as 2.50
+VERSION_ALIASES = {
+    "2.50": "Mate",
+    "2.51": "Mate",
+    "2.47": "X-VERSE-X",
+    "chunithm mate": "Mate",
+    "chunithm x-verse-x": "X-VERSE-X",
+}
+
+
+def resolve_version(value):
+    """canonical game key from a name or numeric release; None if unknown"""
+    text = str(value or "").strip()
+    if not text:
+        return None
+    for key in GAME_NAMES:
+        if text.lower() == key.lower():
+            return key
+    return VERSION_ALIASES.get(text.lower())
 
 
 def detect_install_version(base_dir=None):
-    """SizeOfImage of ../chusanApp.exe -> version, None if unknown."""
+    """SizeOfImage of ../chusanApp.exe -> canonical game key, None if unknown."""
     base_dir = base_dir or os.path.dirname(os.path.abspath(__file__))
     exe = os.path.normpath(os.path.join(base_dir, "..", "chusanApp.exe"))
     try:
@@ -226,8 +258,10 @@ def _split_path_list(raw):
 
 DEFAULT_CONFIG = """[config]
 ; The SDHD version. Selects the memory-chain table in chunirpc_hook.dll.
-; Overrides auto-detection in cases where it's not confident.
-; Valid options: 2.50, 2.47
+; Overrides auto-detection in cases where it's not confident. You can use
+; both game names and version numbers, e.g. "version=Mate", "version=2.50"
+; Game names are case-insensitive.
+; Valid name options: Mate, X-VERSE-X
 version=
 
 ; Inject chunirpc_hook.dll into chusanApp.exe automatically when the game is
@@ -537,6 +571,76 @@ def load_zetaraku_database():
         print(f"[!] Fatal error parsing database: {e}")
         return {}
 
+# generated next to the script; delete it to force a full xml rescan
+XML_CACHE_FILE = "xml_cache.json"
+XML_CACHE_VERSION = 1
+XML_CACHE_TTL = 7 * 24 * 60 * 60
+
+
+def _dir_mtime(path):
+    try:
+        return os.stat(path).st_mtime_ns
+    except OSError:
+        return 0
+
+
+def _xml_cache_stamp(directories):
+    """cheap sentinel: xml roots plus their immediate version/music folders"""
+    stamp = []
+    for directory in directories:
+        root = os.path.abspath(directory)
+        paths = [root]
+        try:
+            with os.scandir(root) as entries:
+                for entry in entries:
+                    if entry.is_dir():
+                        paths.append(entry.path)
+                        paths.append(os.path.join(entry.path, "music"))
+                        paths.append(os.path.join(entry.path, "chara"))
+        except OSError:
+            pass
+        for path in paths:
+            stamp.append([path, _dir_mtime(path)])
+    return stamp
+
+
+def _xml_cache_path():
+    return os.path.join(os.path.dirname(os.path.abspath(__file__)), XML_CACHE_FILE)
+
+
+def _load_xml_cache(stamp):
+    try:
+        with open(_xml_cache_path(), "r", encoding="utf-8") as handle:
+            data = json.load(handle)
+        if data.get("version") != XML_CACHE_VERSION or data.get("stamp") != stamp:
+            return None
+        if time.time() - float(data.get("built", 0)) > XML_CACHE_TTL:
+            return None
+        songs = {int(key): value for key, value in data["songs"].items()}
+        chara = {int(key): value for key, value in data["chara"].items()}
+        return songs, chara
+    except Exception:
+        return None
+
+
+def _save_xml_cache(stamp, songs, chara):
+    payload = {
+        "version": XML_CACHE_VERSION,
+        "stamp": stamp,
+        "built": int(time.time()),
+        "songs": songs,
+        "chara": chara,
+    }
+    path = _xml_cache_path()
+    try:
+        temporary = path + ".tmp"
+        with open(temporary, "w", encoding="utf-8") as handle:
+            json.dump(payload, handle, ensure_ascii=False, separators=(",", ":"))
+        os.replace(temporary, path)
+    except Exception as e:
+        print(f"[!] Could not write XML cache: {e}")
+
+
 def load_song_database(directories):
     song_db = {}
     count = 0
@@ -633,6 +737,21 @@ def load_chara_database(directories):
                         continue
     print(f"[+] Loaded {count} local XML characters into the database.")
     return chara_db
+
+
+def load_local_databases(directories):
+    """songs + characters, from xml_cache.json when the folders look unchanged"""
+    stamp = _xml_cache_stamp(directories)
+    cached = _load_xml_cache(stamp)
+    if cached:
+        songs, chara = cached
+        print(f"[+] Loaded {len(songs)} charts and {len(chara)} characters from cache.")
+        return songs, chara
+
+    songs = load_song_database(directories)
+    chara = load_chara_database(directories)
+    _save_xml_cache(stamp, songs, chara)
+    return songs, chara
 
 class DllInjector:
     """runs the bundled injector when the pipe is missing."""
@@ -887,6 +1006,18 @@ def run_debug_window(parent_pid=None):
         
         time.sleep(sleep_sec)
 
+def connect_discord(client_id):
+    print("[*] Connecting to Discord...")
+    rpc = Presence(client_id)
+    while True:
+        try:
+            rpc.connect()
+            print("[+] Connected to Discord RPC.")
+            return rpc
+        except Exception:
+            print("[!] Discord not detected. Retrying in 5 seconds...")
+            time.sleep(5)
+
 def main():
     if len(sys.argv) > 1 and sys.argv[1] == "--debug":
         parent_pid = None
@@ -906,36 +1037,49 @@ def main():
     os.system('title ChuniRPC Main Log')
 
     config = load_config()
-    zeta_db = load_zetaraku_database()
-    
+    user_xml_dirs = config.get("xml_dirs") or _split_path_list("../../data/A000/, ../option")
+    chara_template = str(config.get("chara_images_url") or "")
+    jacket_template = str(config.get("jacket_images_url") or "")
+
+    configured_version = str(config.get("version") or "").strip()
+    version = resolve_version(configured_version)
+    detected_version = detect_install_version()
+    if detected_version:
+        if version is None:
+            version = detected_version
+        elif VERSION_IMAGE_SIZES.get(version) != VERSION_IMAGE_SIZES.get(detected_version):
+            print(f"[!] config version '{configured_version}' does not match this install; "
+                  f"using {detected_version}")
+            version = detected_version
+    game_name = GAME_NAMES.get(version)
+    game_image_name = GAME_IMAGE_NAMES.get(version)
+    configured_fallback = str(config.get("fallback_image_url") or "")
+
     if config.get("debug_window", False):
         print("[*] Launching Debug Window...")
         debug_window = subprocess.Popen(
             [sys.executable, sys.argv[0], "--debug", str(os.getpid())],
             creationflags=subprocess.CREATE_NEW_CONSOLE)
         atexit.register(_stop_process, debug_window)
-    
-    user_xml_dirs = config.get("xml_dirs") or _split_path_list("../../data/A000/, ../option")
-    song_db = load_song_database(user_xml_dirs)
-    chara_db = load_chara_database(user_xml_dirs)
-    
-    print("[*] Connecting to Discord...")
+
+    # network, xml scan and discord are independent; overlap them
     client_id = str(config.get("client_id") or CLIENT_ID)
-    rpc = Presence(client_id)
-    while True:
-        try:
-            rpc.connect()
-            print("[+] Connected to Discord RPC.")
-            break
-        except Exception:
-            print("[!] Discord not detected. Retrying in 5 seconds...")
-            time.sleep(5)
+    with ThreadPoolExecutor(max_workers=5) as pool:
+        zeta_future = pool.submit(load_zetaraku_database)
+        chara_manifest_future = pool.submit(load_asset_ids, chara_template)
+        jacket_manifest_future = pool.submit(load_asset_ids, jacket_template)
+        rpc_future = pool.submit(connect_discord, client_id)
+        game_image_future = None
+        if not configured_fallback and game_image_name:
+            game_image_future = pool.submit(first_asset_url, GAME_IMAGE_URLS, name=game_image_name)
 
-    chara_template = str(config.get("chara_images_url") or "")
-    jacket_template = str(config.get("jacket_images_url") or "")
+        song_db, chara_db = load_local_databases(user_xml_dirs)
+        zeta_db = zeta_future.result()
+        chara_icon_ids, chara_assets_ok = chara_manifest_future.result()
+        jacket_icon_ids, jacket_assets_ok = jacket_manifest_future.result()
+        game_image = game_image_future.result() if game_image_future else None
+        rpc = rpc_future.result()
 
-    chara_icon_ids, chara_assets_ok = load_asset_ids(chara_template)
-    jacket_icon_ids, jacket_assets_ok = load_asset_ids(jacket_template)
     if chara_icon_ids is not None:
         print(f"[+] Character icon manifest: {len(chara_icon_ids)} ids.")
     if jacket_icon_ids is not None:
@@ -943,29 +1087,15 @@ def main():
     if not (chara_assets_ok and jacket_assets_ok):
         print("[!] Asset host unreachable - using the Discord application assets.")
 
-    version = str(config.get("version") or "").strip()
-    detected_version = detect_install_version()
-    if detected_version:
-        if version not in VERSION_IMAGE_SIZES:
-            version = detected_version
-        elif VERSION_IMAGE_SIZES[version] != VERSION_IMAGE_SIZES[detected_version]:
-            print(f"[!] config version {version} does not match this install; using {detected_version}")
-            version = detected_version
-    game_name = GAME_NAMES.get(version)
-    game_image_name = GAME_IMAGE_NAMES.get(version)
-
     # custom fallback wins; else version art, then the app asset
-    configured_fallback = str(config.get("fallback_image_url") or "")
     game_image_missing = False
     if configured_fallback:
         fallback_image = configured_fallback
+    elif game_image:
+        fallback_image = game_image
     else:
-        game_image = first_asset_url(GAME_IMAGE_URLS, name=game_image_name) if game_image_name else None
-        if game_image:
-            fallback_image = game_image
-        else:
-            fallback_image = DEFAULT_LARGE_IMAGE
-            game_image_missing = bool(game_name)
+        fallback_image = DEFAULT_LARGE_IMAGE
+        game_image_missing = bool(game_name)
 
     injector = DllInjector(enabled=config.get("auto_inject", True))
     if injector.enabled:

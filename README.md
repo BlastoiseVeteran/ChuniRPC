@@ -13,12 +13,12 @@ then `chunirpc.py` prettifies it with local+remote data and sends it off to
 Discord. **You do not need to modify your install whatsoever!**
 
 ## Supported versions
-- SDHD 2.50
-- SDHD 2.47
+- Mate (2.50 / 2.51)
+- X-VERSE-X (2.47)
 
 Versions are picked up automatically from `chusanApp.exe`. `version=` in `config.ini`
-is optional and only needed to force a table when a build isn't recognized, or
-when a patch changed the image size.
+is optional and accepts either the game name or the number. It's only needed to
+force a table when a build isn't recognized, or when a patch changed the image size.
 
 Other builds may work if their chains match one of these, albeit likely half
 broken. If there's a specific version you'd like to see official support for, open
@@ -32,6 +32,9 @@ inject, so you can run it before or after the game is open.
 
 `config.ini` is upgraded automatically on startup. Existing values are kept, new
 settings get their defaults, and settings that no longer exist are dropped.
+
+Local XML scans are cached in `xml_cache.json`; if you need to forcefully refresh
+the cache, delete it and it will regenerate on next launch.
 
 ## Building
 Requires VS 2019/2022 with C++ (and CMake if not in PATH).

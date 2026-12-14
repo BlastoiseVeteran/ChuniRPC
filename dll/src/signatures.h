@@ -103,7 +103,8 @@ inline const Profile* FindProfile(const char* version) {
     if (std::strstr(version, "2.47") != nullptr || std::strstr(version, "X-VERSE") != nullptr) {
         return &kProfileSDHD247;
     }
-    if (std::strstr(version, "2.50") != nullptr || std::strstr(version, "Mate") != nullptr) {
+    if (std::strstr(version, "2.50") != nullptr || std::strstr(version, "2.51") != nullptr ||
+        std::strstr(version, "Mate") != nullptr) {
         return &kProfileSDHD250;
     }
     return nullptr;
