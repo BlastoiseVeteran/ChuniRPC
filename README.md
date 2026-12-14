@@ -13,14 +13,14 @@ then `chunirpc.py` prettifies it with local+remote data and sends it off to
 Discord. **You do not need to modify your install whatsoever!**
 
 ## Supported versions
-- Mate (2.50 / 2.51)
+- Mate (2.50, 2.51)
 - X-VERSE-X (2.47)
 
 Versions are picked up automatically from `chusanApp.exe`. `version=` in `config.ini`
 is optional and accepts either the game name or the number. It's only needed to
 force a table when a build isn't recognized, or when a patch changed the image size.
 
-Other builds may work if their chains match one of these, albeit likely half
+Other builds may work if their chains match an existing one, albeit likely half
 broken. If there's a specific version you'd like to see official support for, open
 up an issue with [REQUEST] at the beginning and let me know.
 
@@ -72,7 +72,7 @@ The DLL sends one JSON object per line:
 ```json
 {"v":1,"seq":42,"ts":1795936494171,"state":"PLAYING_CHART","state_source":"hooks",
  "song_id":123,"diff_id":3,"chara_id":null,"combo":0,"rating":4.56,"rating_raw":456,
- "player_name":"PENGUIN","dll":"0.1.0"}
+ "player_name":"PENGUIN","dll":"0.2.0"}
 ```
 
 * Unknown values are always `null`, never `0`.

@@ -48,7 +48,7 @@ DEFAULT_LARGE_IMAGE = "chunithm"
 DEFAULT_CHARA_ASSET = "penguin"
 
 APP_NAME = "ChuniRPC"
-APP_VERSION = "0.1.0"
+APP_VERSION = "0.2.0"
 
 DEFAULT_JACKET_IMAGES_URL = (
     "https://cdn.jsdelivr.net/gh/BlastoiseVeteran/chunirpc-asset-db@main/jacket/{id}.jpg"
