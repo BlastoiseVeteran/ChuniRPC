@@ -2,6 +2,8 @@
 ![License - GPLv3](https://img.shields.io/badge/License-GPLv3-blue?style=flat)
 
 A highly-customizable Discord Rich Presence client for CHUNITHM / chusan.
+(Note: This currently **does not support Discord Phoenix.** A compatibility update
+will eventually release in the future.)
 
 <p>
 	<img src="img/001.png" height="207"/>
