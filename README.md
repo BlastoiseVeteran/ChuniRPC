@@ -12,6 +12,16 @@ A highly-customizable Discord Rich Presence client for CHUNITHM / chusan.
 then `chunirpc.py` prettifies it with local+remote data and sends it off to
 Discord. **You do not need to modify your install whatsoever!**
 
+## Table of contents
+- [Supported versions](#supported-versions)
+- [Usage](#usage)
+- [Building](#building)
+- [Injection](#injection)
+- [About](#about)
+- [Disclaimers](#disclaimers)
+- [Credits](#credits)
+- [Licensing](#licensing)
+
 ## Supported versions
 - Mate (2.50, 2.51)
 - X-VERSE-X (2.47)
@@ -30,9 +40,11 @@ and run `Start ChuniRPC.bat` once. On first boot, it will install dependencies i
 necessary, and generate `config.ini`. It searches for the chusanApp process to
 inject, so you can run it before or after the game is open.
 
-`config.ini` is upgraded automatically on startup. Existing values are kept, new
-settings get their defaults, and settings that no longer exist are dropped.
+If you update ChuniRPC, and an older `config.ini` exists, it will be migrated over to
+the new version while retaining your settings.
 
+XML paths are found automatically relative to `chusanApp.exe`'s location, however you
+can override them via `xml_dirs=` in `config.ini` if necessary.
 Local XML scans are cached in `xml_cache.json`; if you need to forcefully refresh
 the cache, delete it and it will regenerate on next launch.
 

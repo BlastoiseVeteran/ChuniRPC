@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.16)
 cmake_policy(SET CMP0091 NEW)
 
-project(chunirpc_hook VERSION 0.2.0 LANGUAGES C CXX)
+project(chunirpc_hook VERSION 0.3.0 LANGUAGES C CXX)
 
 if(NOT MSVC)
     message(FATAL_ERROR "chunirpc_hook must be built with MSVC (Visual Studio 2019/2022).")

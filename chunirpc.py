@@ -1,5 +1,5 @@
 # ChuniRPC by BlastoiseVeteran
-# 0.2.0, released 2026-12-14
+# 0.3.0, released 2026-12-14
 
 import os
 import sys
@@ -14,7 +14,6 @@ import subprocess
 import configparser
 import msvcrt
 import xml.etree.ElementTree as ET
-from concurrent.futures import ThreadPoolExecutor
 from pypresence import Presence
 
 # startup work runs in threads; keep each log line intact
@@ -48,7 +47,7 @@ DEFAULT_LARGE_IMAGE = "chunithm"
 DEFAULT_CHARA_ASSET = "penguin"
 
 APP_NAME = "ChuniRPC"
-APP_VERSION = "0.2.0"
+APP_VERSION = "0.3.0"
 
 DEFAULT_JACKET_IMAGES_URL = (
     "https://cdn.jsdelivr.net/gh/BlastoiseVeteran/chunirpc-asset-db@main/jacket/{id}.jpg"
@@ -98,10 +97,69 @@ def resolve_version(value):
     return VERSION_ALIASES.get(text.lower())
 
 
-def detect_install_version(base_dir=None):
-    """SizeOfImage of ../chusanApp.exe -> canonical game key, None if unknown."""
-    base_dir = base_dir or os.path.dirname(os.path.abspath(__file__))
-    exe = os.path.normpath(os.path.join(base_dir, "..", "chusanApp.exe"))
+def find_game_process_path():
+    """full path of the running chusanApp.exe, None if it is not running"""
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        class PROCESSENTRY32W(ctypes.Structure):
+            _fields_ = [
+                ("dwSize", wintypes.DWORD),
+                ("cntUsage", wintypes.DWORD),
+                ("th32ProcessID", wintypes.DWORD),
+                ("th32DefaultHeapID", ctypes.c_void_p),
+                ("th32ModuleID", wintypes.DWORD),
+                ("cntThreads", wintypes.DWORD),
+                ("th32ParentProcessID", wintypes.DWORD),
+                ("pcPriClassBase", ctypes.c_long),
+                ("dwFlags", wintypes.DWORD),
+                ("szExeFile", wintypes.WCHAR * 260),
+            ]
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
+        kernel32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+        kernel32.Process32FirstW.argtypes = [wintypes.HANDLE, ctypes.POINTER(PROCESSENTRY32W)]
+        kernel32.Process32FirstW.restype = wintypes.BOOL
+        kernel32.Process32NextW.argtypes = [wintypes.HANDLE, ctypes.POINTER(PROCESSENTRY32W)]
+        kernel32.Process32NextW.restype = wintypes.BOOL
+        kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+        kernel32.OpenProcess.restype = wintypes.HANDLE
+        kernel32.QueryFullProcessImageNameW.argtypes = [
+            wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD)]
+        kernel32.QueryFullProcessImageNameW.restype = wintypes.BOOL
+        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+        kernel32.CloseHandle.restype = wintypes.BOOL
+
+        snapshot = kernel32.CreateToolhelp32Snapshot(0x00000002, 0)
+        if not snapshot or snapshot == ctypes.c_void_p(-1).value:
+            return None
+        try:
+            entry = PROCESSENTRY32W()
+            entry.dwSize = ctypes.sizeof(PROCESSENTRY32W)
+            more = kernel32.Process32FirstW(snapshot, ctypes.byref(entry))
+            while more:
+                if entry.szExeFile.lower() == PROCESS_NAME.lower():
+                    process = kernel32.OpenProcess(0x1000, False, entry.th32ProcessID)
+                    if process:
+                        try:
+                            size = wintypes.DWORD(260)
+                            buffer = ctypes.create_unicode_buffer(size.value)
+                            if kernel32.QueryFullProcessImageNameW(
+                                    process, 0, buffer, ctypes.byref(size)):
+                                return buffer.value
+                        finally:
+                            kernel32.CloseHandle(process)
+                more = kernel32.Process32NextW(snapshot, ctypes.byref(entry))
+        finally:
+            kernel32.CloseHandle(snapshot)
+    except Exception:
+        return None
+    return None
+
+
+def read_install_version(exe):
     try:
         with open(exe, "rb") as handle:
             head = handle.read(0x400)
@@ -118,6 +176,78 @@ def detect_install_version(base_dir=None):
     except Exception:
         pass
     return None
+
+
+def detect_install_version(base_dir=None):
+    """running game's exe size, None when chusanApp.exe is not running"""
+    running = find_game_process_path()
+    if running and os.path.isfile(running):
+        return read_install_version(running)
+    return None
+
+
+def find_game_root(exe):
+    """game root with data/A000, game.bat and pxGetHwinfo.exe"""
+    current = os.path.dirname(exe)
+    for _ in range(4):
+        if (os.path.isdir(os.path.join(current, "data", "A000"))
+                or os.path.isfile(os.path.join(current, "game.bat"))
+                or os.path.isfile(os.path.join(current, "pxGetHwinfo.exe"))):
+            return current
+        parent = os.path.dirname(current)
+        if parent == current:
+            break
+        current = parent
+    return os.path.dirname(os.path.dirname(exe))
+
+
+def read_segatools_option(bin_dir, root):
+    """[vfs] option from segatools.ini, relative paths resolved against its folder"""
+    for base in (bin_dir, root):
+        path = os.path.join(base, "segatools.ini")
+        if not os.path.isfile(path):
+            continue
+        try:
+            parser = configparser.ConfigParser(interpolation=None, strict=False)
+            parser.read(path, encoding="utf-8")
+            raw = parser.get("vfs", "option", fallback="").strip()
+        except Exception:
+            continue
+        if not raw:
+            continue
+        if len(raw) >= 2 and raw[0] == raw[-1] and raw[0] in "\"'":
+            raw = raw[1:-1].strip()
+        raw = os.path.expandvars(os.path.expanduser(raw))
+        if os.path.isabs(raw):
+            return os.path.normpath(raw)
+        return os.path.normpath(os.path.join(base, raw))
+    return None
+
+
+def resolve_xml_dirs(directories):
+    """configured xml_dirs override; empty means auto from the running game"""
+    if directories:
+        resolved = []
+        for directory in directories:
+            path = os.path.abspath(directory)
+            if path not in resolved:
+                resolved.append(path)
+        return resolved
+
+    exe = find_game_process_path()
+    if not exe or not os.path.isfile(exe):
+        return []
+
+    bin_dir = os.path.dirname(exe)
+    root = find_game_root(exe)
+    option_dir = read_segatools_option(bin_dir, root) or os.path.join(bin_dir, "option")
+    resolved = []
+    for path in (os.path.join(root, "data", "A000"), option_dir):
+        path = os.path.normpath(path)
+        if path not in resolved:
+            resolved.append(path)
+    return resolved
+
 
 STATE_IDLE = "IDLE"
 STATE_BROWSING = "BROWSING_MENUS"
@@ -257,22 +387,20 @@ def _split_path_list(raw):
 
 
 DEFAULT_CONFIG = """[config]
-; The SDHD version. Selects the memory-chain table in chunirpc_hook.dll.
-; Overrides auto-detection in cases where it's not confident. You can use
-; both game names and version numbers, e.g. "version=Mate", "version=2.50"
-; Game names are case-insensitive.
-; Valid name options: Mate, X-VERSE-X
-version=
+; Uncomment to force a game version. Accepts game names or numbers, e.g.
+; "version=Mate" or "version=2.50". Names are case-insensitive.
+; Valid names: Mate, X-VERSE-X
+;version=
 
 ; Inject chunirpc_hook.dll into chusanApp.exe automatically when the game is
 ; running but the pipe is not. Requires chunirpc_inject.exe.
 ; Default: true
 auto_inject=true
 
-; List of directories to search for .xml/Option files. Quotes are allowed
-; for paths with spaces. Comma/semicolon/newline separations are all allowed.
-; Default: ../../data/A000/, ../option
-xml_dirs=../../data/A000/, ../option
+; Uncomment this to override XML folder auto-detection. Quotes are allowed
+; for paths with spaces, and comma/semicolon/newline separations are all allowed.
+; Example: xml_dirs=../../data/A000/, ../option
+;xml_dirs=
 
 ; Uncomment this to override the player name with a custom name.
 ; Maximum of 16 characters.
@@ -334,6 +462,9 @@ debug_windowlog=false
 debug_charname=false
 """
 
+
+# the old hardcoded default; empty now means auto-detect from the running game
+LEGACY_XML_DIRS_DEFAULT = "../../data/A000/, ../option"
 
 # Older configs used these keys. On sync their value is copied to the current
 # key (first entry) before the old line is dropped.
@@ -425,10 +556,22 @@ def sync_config(path="config.ini", template=DEFAULT_CONFIG):
             aliases = CONFIG_KEY_ALIASES.get((section, key), ((section, key),))
             if (section, key) not in values and not any(source in values for source in aliases):
                 added.append(key)
-            lines.append(f"{key}={_pick_config_value(section, key, value, values)}")
+            current = _pick_config_value(section, key, value, values)
+            if (section, key) == ("config", "xml_dirs") \
+                    and current.strip() == LEGACY_XML_DIRS_DEFAULT:
+                current = ""
+            lines.append(f"{key}={current}")
         elif kind == "optional":
             if (section, key) in values:
-                lines.append(f"{key}={values[(section, key)]}")
+                current = values[(section, key)]
+                if (section, key) == ("config", "xml_dirs") \
+                        and current.strip() == LEGACY_XML_DIRS_DEFAULT:
+                    current = ""
+                if (section, key) in (("config", "version"), ("config", "xml_dirs")) \
+                        and not current.strip():
+                    lines.append(f";{key}={value}")
+                else:
+                    lines.append(f"{key}={current}")
             else:
                 # keep the commented-out line and its default
                 lines.append(f";{key}={value}")
@@ -476,14 +619,15 @@ def load_config():
     config.read(config_path, encoding="utf-8")
     
     return {
-        "version": config.get("config", "version", fallback="2.50"),
+        "version": config.get("config", "version", fallback=""),
         "custom_name_enabled": config.has_option("config", "custom_name"),
         "custom_name": config.get("config", "custom_name", fallback="Guest"),
         "profile_button_enabled": config.has_option("config", "profile_service"),
         "profile_service": config.get("config", "profile_service", fallback="aquadx"),
         "profile_id": config.get("config", "profile_id", fallback=""),
-        "xml_dirs": _split_path_list(config.get("config", "xml_dirs",
-                                                   fallback="../../data/A000/, ../option")),
+        "xml_dirs": _split_path_list(
+            "" if config.get("config", "xml_dirs", fallback="").strip() == LEGACY_XML_DIRS_DEFAULT
+            else config.get("config", "xml_dirs", fallback="")),
         "auto_inject": config.getboolean("config", "auto_inject", fallback=True),
         "client_id": config.get("config", "client_id", fallback=CLIENT_ID),
         "fallback_image_url": config.get("config", "fallback_image_url", fallback=""),
@@ -616,7 +760,12 @@ def _load_xml_cache(stamp):
             return None
         if time.time() - float(data.get("built", 0)) > XML_CACHE_TTL:
             return None
-        songs = {int(key): value for key, value in data["songs"].items()}
+        songs = {}
+        for key, value in data["songs"].items():
+            levels = value.get("levels")
+            if isinstance(levels, dict):
+                value["levels"] = {int(level): text for level, text in levels.items()}
+            songs[int(key)] = value
         chara = {int(key): value for key, value in data["chara"].items()}
         return songs, chara
     except Exception:
@@ -739,18 +888,25 @@ def load_chara_database(directories):
     return chara_db
 
 
+def load_cached_databases(directories):
+    """songs + characters from xml_cache.json, None when it is missing/stale"""
+    cached = _load_xml_cache(_xml_cache_stamp(directories))
+    if not cached:
+        return None
+    songs, chara = cached
+    print(f"[+] Loaded {len(songs)} charts and {len(chara)} characters from cache.")
+    return songs, chara
+
+
 def load_local_databases(directories):
     """songs + characters, from xml_cache.json when the folders look unchanged"""
-    stamp = _xml_cache_stamp(directories)
-    cached = _load_xml_cache(stamp)
+    cached = load_cached_databases(directories)
     if cached:
-        songs, chara = cached
-        print(f"[+] Loaded {len(songs)} charts and {len(chara)} characters from cache.")
-        return songs, chara
+        return cached
 
     songs = load_song_database(directories)
     chara = load_chara_database(directories)
-    _save_xml_cache(stamp, songs, chara)
+    _save_xml_cache(_xml_cache_stamp(directories), songs, chara)
     return songs, chara
 
 class DllInjector:
@@ -760,7 +916,7 @@ class DllInjector:
     NOT_RUNNING = 3
     BOOTING = 7
 
-    def __init__(self, enabled=True, interval=2.5):
+    def __init__(self, enabled=True, interval=1.0):
         base_dir = os.path.dirname(os.path.abspath(__file__))
         self.exe_path = os.path.join(base_dir, INJECTOR_NAME)
         self.dll_path = os.path.join(base_dir, HOOK_DLL_NAME)
@@ -774,12 +930,12 @@ class DllInjector:
             self.enabled = False
             self.missing = True
 
-    def poll(self):
+    def poll(self, force=False):
         if not self.enabled:
             return
 
         now = time.monotonic()
-        if now < self._next_attempt:
+        if not force and now < self._next_attempt:
             return
         self._next_attempt = now + self.interval
 
@@ -813,7 +969,7 @@ class DllInjector:
 class GameStatePipe:
     """reads the dll\'s newline json and reconnects on its own."""
 
-    def __init__(self, pipe_name=PIPE_NAME, reconnect_delay=2.0, stale_after=15.0):
+    def __init__(self, pipe_name=PIPE_NAME, reconnect_delay=0.5, stale_after=15.0):
         self.pipe_name = pipe_name
         self.reconnect_delay = reconnect_delay
         self.stale_after = stale_after
@@ -968,7 +1124,7 @@ def run_debug_window(parent_pid=None):
     sleep_sec = config.getint("debug", "debug_windowsec", fallback=2000) / 1000.0
     debug_windowlog = config.getboolean("debug", "debug_windowlog", fallback=False)
     
-    base_title = "ChuniRPC Debug (Logging Mode)" if debug_windowlog else "ChuniRPC Debug"
+    base_title = f"Debug - ChuniRPC v{APP_VERSION}" + (" (Logging Mode)" if debug_windowlog else "")
     os.system(f'title {base_title}')
     
     paused = False
@@ -1006,19 +1162,8 @@ def run_debug_window(parent_pid=None):
         
         time.sleep(sleep_sec)
 
-def connect_discord(client_id):
-    print("[*] Connecting to Discord...")
-    rpc = Presence(client_id)
-    while True:
-        try:
-            rpc.connect()
-            print("[+] Connected to Discord RPC.")
-            return rpc
-        except Exception:
-            print("[!] Discord not detected. Retrying in 5 seconds...")
-            time.sleep(5)
-
 def main():
+    os.chdir(os.path.dirname(os.path.abspath(__file__)))
     if len(sys.argv) > 1 and sys.argv[1] == "--debug":
         parent_pid = None
         if len(sys.argv) > 2 and sys.argv[2].isdigit():
@@ -1034,16 +1179,23 @@ def main():
 
     # 1e: dark blue bg, yellow text
     os.system('color 1E')
-    os.system('title ChuniRPC Main Log')
+    os.system(f'title Main Log - ChuniRPC v{APP_VERSION}')
 
     config = load_config()
-    user_xml_dirs = config.get("xml_dirs") or _split_path_list("../../data/A000/, ../option")
+    raw_xml_dirs = config.get("xml_dirs") or []
+    user_xml_dirs = resolve_xml_dirs(raw_xml_dirs)
+    print(f"[*] XML dirs: {', '.join(user_xml_dirs) or 'auto (waiting for chusanApp.exe)'}")
+    for directory in user_xml_dirs:
+        if not os.path.isdir(directory):
+            print(f"[!] XML dir not found: {directory}")
     chara_template = str(config.get("chara_images_url") or "")
     jacket_template = str(config.get("jacket_images_url") or "")
 
     configured_version = str(config.get("version") or "").strip()
     version = resolve_version(configured_version)
-    detected_version = detect_install_version()
+    game_process = find_game_process_path()
+    detected_version = read_install_version(game_process) if (
+        game_process and os.path.isfile(game_process)) else None
     if detected_version:
         if version is None:
             version = detected_version
@@ -1062,40 +1214,36 @@ def main():
             creationflags=subprocess.CREATE_NEW_CONSOLE)
         atexit.register(_stop_process, debug_window)
 
-    # network, xml scan and discord are independent; overlap them
-    client_id = str(config.get("client_id") or CLIENT_ID)
-    with ThreadPoolExecutor(max_workers=5) as pool:
-        zeta_future = pool.submit(load_zetaraku_database)
-        chara_manifest_future = pool.submit(load_asset_ids, chara_template)
-        jacket_manifest_future = pool.submit(load_asset_ids, jacket_template)
-        rpc_future = pool.submit(connect_discord, client_id)
-        game_image_future = None
-        if not configured_fallback and game_image_name:
-            game_image_future = pool.submit(first_asset_url, GAME_IMAGE_URLS, name=game_image_name)
-
-        song_db, chara_db = load_local_databases(user_xml_dirs)
-        zeta_db = zeta_future.result()
-        chara_icon_ids, chara_assets_ok = chara_manifest_future.result()
-        jacket_icon_ids, jacket_assets_ok = jacket_manifest_future.result()
-        game_image = game_image_future.result() if game_image_future else None
-        rpc = rpc_future.result()
-
-    if chara_icon_ids is not None:
-        print(f"[+] Character icon manifest: {len(chara_icon_ids)} ids.")
-    if jacket_icon_ids is not None:
-        print(f"[+] Jacket manifest: {len(jacket_icon_ids)} ids.")
-    if not (chara_assets_ok and jacket_assets_ok):
-        print("[!] Asset host unreachable - using the Discord application assets.")
-
-    # custom fallback wins; else version art, then the app asset
-    game_image_missing = False
     if configured_fallback:
-        fallback_image = configured_fallback
-    elif game_image:
-        fallback_image = game_image
+        initial_fallback = configured_fallback
+    elif game_image_name:
+        initial_fallback = GAME_IMAGE_URLS[0].format(name=game_image_name)
     else:
-        fallback_image = DEFAULT_LARGE_IMAGE
-        game_image_missing = bool(game_name)
+        initial_fallback = DEFAULT_LARGE_IMAGE
+
+    activity_name = game_name or APP_NAME
+    client_id = str(config.get("client_id") or CLIENT_ID)
+    runtime = {
+        "version": version,
+        "game_exe": game_process,
+        "game_name": game_name,
+        "game_image_name": game_image_name,
+        "activity_name": activity_name,
+        "fallback_image": initial_fallback,
+        "game_image_missing": False,
+        "xml_dirs": user_xml_dirs,
+        "xml_generation": 0,
+        "song_db": {},
+        "chara_db": {},
+        "zeta_db": {},
+        "chara_icon_ids": None,
+        "chara_assets_ok": True,
+        "jacket_icon_ids": None,
+        "jacket_assets_ok": True,
+        "asset_retry_running": False,
+        "manifest_pending": 2,
+    }
+    manifest_lock = threading.Lock()
 
     injector = DllInjector(enabled=config.get("auto_inject", True))
     if injector.enabled:
@@ -1108,15 +1256,131 @@ def main():
     if profile_buttons:
         print(f"[+] Profile button: {profile_buttons[0]['label']} -> {profile_url}")
 
-    activity_name = game_name or APP_NAME
-
     print(f"[*] Activity name: {activity_name}")
     print(f"[*] Large image tooltip: {APP_NAME} {APP_VERSION}")
-    print(f"[*] Menu image: {fallback_image}")
+    print(f"[*] Menu image: {initial_fallback}")
 
     print(f"[*] Waiting for chunirpc_hook.dll on {PIPE_NAME} ...")
     bridge = GameStatePipe()
     bridge.start()
+
+    def start_xml_load(directories):
+        runtime["xml_generation"] += 1
+        generation = runtime["xml_generation"]
+        cached = load_cached_databases(directories)
+        if cached:
+            runtime["song_db"], runtime["chara_db"] = cached
+            return
+
+        def worker():
+            try:
+                songs, chara = load_local_databases(directories)
+                if runtime["xml_generation"] == generation:
+                    runtime["song_db"] = songs
+                    runtime["chara_db"] = chara
+            except Exception as error:
+                print(f"[!] XML load failed: {error}")
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def load_zeta_worker():
+        try:
+            runtime["zeta_db"] = load_zetaraku_database()
+        except Exception as error:
+            print(f"[!] Jacket database failed: {error}")
+
+    def load_manifest_worker(kind, template):
+        try:
+            ids, ok = load_asset_ids(template)
+        except Exception:
+            ids, ok = None, False
+        runtime[f"{kind}_icon_ids"] = ids
+        runtime[f"{kind}_assets_ok"] = ok
+        if ids is not None:
+            label = "Character icon" if kind == "chara" else "Jacket"
+            print(f"[+] {label} manifest: {len(ids)} ids.")
+        with manifest_lock:
+            runtime["manifest_pending"] -= 1
+            if runtime["manifest_pending"] == 0 and not (
+                    runtime["chara_assets_ok"] and runtime["jacket_assets_ok"]):
+                print("[!] Asset host unreachable - using the Discord application assets.")
+
+    def check_menu_art(name):
+        url = first_asset_url(GAME_IMAGE_URLS, name=name)
+        if configured_fallback or runtime["game_image_name"] != name:
+            return
+        if url:
+            if runtime["fallback_image"] != url:
+                runtime["fallback_image"] = url
+                print(f"[*] Menu image: {url}")
+        else:
+            runtime["fallback_image"] = DEFAULT_LARGE_IMAGE
+            runtime["game_image_missing"] = True
+            print(f"[!] Version artwork unavailable - using {DEFAULT_LARGE_IMAGE}.")
+
+    def refresh_assets():
+        try:
+            chara_ids, chara_ok = load_asset_ids(chara_template)
+            jacket_ids, jacket_ok = load_asset_ids(jacket_template)
+            runtime["chara_icon_ids"] = chara_ids
+            runtime["chara_assets_ok"] = chara_ok
+            runtime["jacket_icon_ids"] = jacket_ids
+            runtime["jacket_assets_ok"] = jacket_ok
+            if chara_ok and jacket_ok:
+                print("[+] Asset host reachable again.")
+            if runtime["game_image_missing"] and runtime["game_image_name"]:
+                url = first_asset_url(GAME_IMAGE_URLS, name=runtime["game_image_name"])
+                if url:
+                    runtime["fallback_image"] = url
+                    runtime["game_image_missing"] = False
+                    print("[+] Version artwork available again.")
+        finally:
+            runtime["asset_retry_running"] = False
+
+    def apply_version(detected):
+        current = runtime["version"]
+        if current is not None and VERSION_IMAGE_SIZES.get(current) == VERSION_IMAGE_SIZES.get(detected):
+            return False
+        if current is not None and configured_version:
+            print(f"[!] config version '{configured_version}' does not match this install; "
+                  f"using {detected}")
+        runtime["version"] = detected
+        runtime["game_name"] = GAME_NAMES.get(detected)
+        runtime["game_image_name"] = GAME_IMAGE_NAMES.get(detected)
+        runtime["activity_name"] = runtime["game_name"] or APP_NAME
+        print(f"[*] Activity name: {runtime['activity_name']}")
+        if not configured_fallback:
+            if runtime["game_image_name"]:
+                url = GAME_IMAGE_URLS[0].format(name=runtime["game_image_name"])
+                runtime["fallback_image"] = url
+                runtime["game_image_missing"] = False
+                print(f"[*] Menu image: {url}")
+                threading.Thread(target=check_menu_art,
+                                 args=(runtime["game_image_name"],), daemon=True).start()
+            else:
+                runtime["fallback_image"] = DEFAULT_LARGE_IMAGE
+                print(f"[*] Menu image: {DEFAULT_LARGE_IMAGE}")
+        return True
+
+    def handle_process_path(exe):
+        changed = False
+        runtime["game_exe"] = exe
+        detected = read_install_version(exe)
+        if detected:
+            changed = apply_version(detected)
+        resolved = resolve_xml_dirs(raw_xml_dirs)
+        if resolved != runtime["xml_dirs"]:
+            runtime["xml_dirs"] = resolved
+            print(f"[*] XML dirs: {', '.join(resolved)}")
+            start_xml_load(resolved)
+        return changed
+
+    start_xml_load(user_xml_dirs)
+    threading.Thread(target=load_zeta_worker, daemon=True).start()
+    threading.Thread(target=load_manifest_worker, args=("chara", chara_template), daemon=True).start()
+    threading.Thread(target=load_manifest_worker, args=("jacket", jacket_template), daemon=True).start()
+    if not configured_fallback and game_image_name:
+        threading.Thread(target=check_menu_art, args=(game_image_name,), daemon=True).start()
 
     last_key = None
     last_state = None
@@ -1128,40 +1392,62 @@ def main():
     last_name = None
     last_rating = None
     last_chara_id = None
+    rpc = None
     next_discord_attempt = 0.0
     next_asset_check = 0.0
+    next_version_check = 0.0
+    discord_attempted = False
+    discord_connected = False
 
     while True:
+        if runtime["version"] is None and time.monotonic() >= next_version_check:
+            next_version_check = time.monotonic() + 1.0
+            exe = find_game_process_path()
+            if exe and handle_process_path(exe):
+                last_key = None
+
         # discord restarts; rebuild the socket
         if rpc is None and time.monotonic() >= next_discord_attempt:
             try:
+                if not discord_attempted:
+                    print("[*] Connecting to Discord...")
                 candidate = Presence(client_id)
                 candidate.connect()
                 rpc = candidate
                 last_key = None
-                print("[+] Reconnected to Discord RPC.")
+                print("[+] Reconnected to Discord RPC." if discord_connected
+                      else "[+] Connected to Discord RPC.")
+                discord_connected = True
+                discord_attempted = True
             except Exception:
+                if not discord_attempted:
+                    print("[!] Discord not detected. Retrying in 5 seconds...")
+                discord_attempted = True
                 next_discord_attempt = time.monotonic() + 5.0
 
         # retry images once a minute
-        if (not chara_assets_ok or not jacket_assets_ok or game_image_missing) \
-                and time.monotonic() >= next_asset_check:
+        if (not runtime["chara_assets_ok"] or not runtime["jacket_assets_ok"]
+                or runtime["game_image_missing"]) and time.monotonic() >= next_asset_check \
+                and not runtime["asset_retry_running"]:
             next_asset_check = time.monotonic() + 60.0
-            chara_icon_ids, chara_assets_ok = load_asset_ids(chara_template)
-            jacket_icon_ids, jacket_assets_ok = load_asset_ids(jacket_template)
-            if chara_assets_ok and jacket_assets_ok:
-                print("[+] Asset host reachable again.")
-            if game_image_missing:
-                game_image = first_asset_url(GAME_IMAGE_URLS, name=game_image_name)
-                if game_image:
-                    fallback_image = game_image
-                    game_image_missing = False
-                    print("[+] Version artwork available again.")
+            runtime["asset_retry_running"] = True
+            threading.Thread(target=refresh_assets, daemon=True).start()
 
         snapshot = bridge.latest()
 
         if snapshot is None:
-            injector.poll()
+            exe = find_game_process_path()
+            if exe:
+                if runtime["game_exe"] != exe:
+                    runtime["game_exe"] = exe
+                    print(f"[*] Found {PROCESS_NAME} at {exe}")
+                    if handle_process_path(exe):
+                        last_key = None
+                    injector.poll(force=True)
+                else:
+                    injector.poll()
+            else:
+                runtime["game_exe"] = None
             if was_connected:
                 print("[!] No game state. Clearing Discord presence.")
                 try:
@@ -1177,12 +1463,21 @@ def main():
                 last_name = None
                 last_rating = None
                 last_chara_id = None
-            time.sleep(0.5)
+            time.sleep(0.25)
             continue
 
         was_connected = True
 
         try:
+            song_db = runtime["song_db"]
+            chara_db = runtime["chara_db"]
+            zeta_db = runtime["zeta_db"]
+            fallback_image = runtime["fallback_image"]
+            activity_name = runtime["activity_name"]
+            chara_icon_ids = runtime["chara_icon_ids"]
+            chara_assets_ok = runtime["chara_assets_ok"]
+            jacket_icon_ids = runtime["jacket_icon_ids"]
+            jacket_assets_ok = runtime["jacket_assets_ok"]
             state = str(snapshot.get("state") or STATE_IDLE).upper()
             if state not in (STATE_IDLE, STATE_BROWSING, STATE_PLAYING, STATE_RESULTS):
                 state = STATE_IDLE
@@ -1279,7 +1574,7 @@ def main():
                 # WE has no numeric level; use the kanji tag
                 level_str = song_info.get("we_tag") if diff_id == 5 else None
                 if not level_str:
-                    level_str = levels.get(diff_id)
+                    level_str = levels.get(diff_id) or levels.get(str(diff_id))
                 if not level_str:
                     level_str = "\uff1f" if diff_id == 5 else "?"
             else:
@@ -1350,8 +1645,10 @@ def main():
             # portrait is in the key because the host can recover
             key = (
                 state, song_id, diff_id, chara_known, chara_id, tooltip_text,
-                song_title, final_jacket_url, rpc_kwargs.get("small_image"),
-                rpc_kwargs.get("small_text"), rpc_kwargs.get("large_text"),
+                song_title, diff_name, level_str, final_jacket_url,
+                rpc_kwargs.get("name"), rpc_kwargs.get("large_image"),
+                rpc_kwargs.get("small_image"), rpc_kwargs.get("small_text"),
+                rpc_kwargs.get("large_text"),
             )
             if key == last_key:
                 time.sleep(0.2)
