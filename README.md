@@ -3,8 +3,8 @@
 
 A highly-customizable Discord Rich Presence client for CHUNITHM / chusan.
 
-(Note: This currently **does not support Discord Phoenix.** A compatibility update
-will eventually release in the future.)
+(Note: This currently **does not support Discord Phoenix.** Migration to the new
+Social SDK will happen in the near future.)
 
 <p>
 	<img src="img/001.png" height="207"/>
